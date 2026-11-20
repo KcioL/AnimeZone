@@ -157,21 +157,28 @@ async function aVenir() {
   return d.Page.media.map(normaliser);
 }
 
-async function parCategorie(cat) {
+/* AniList pagine ses résultats et dit lui-même s'il en reste : plutôt que de
+   deviner à partir du nombre reçu — une dernière page pleine passerait pour
+   une page intermédiaire — on lui demande. */
+async function parCategorie(cat, page = 1) {
   const d = await anilist(
-    `query ($genre: String, $tag: String) { Page(perPage: 30) { media(
-       type: ANIME, genre: $genre, tag: $tag, sort: POPULARITY_DESC, isAdult: false
-     ) { ${CHAMPS} } } }`,
-    { genre: cat.genre || null, tag: cat.tag || null });
-  return d.Page.media.map(normaliser);
+    `query ($genre: String, $tag: String, $page: Int) {
+       Page(page: $page, perPage: 30) {
+         pageInfo { hasNextPage }
+         media(type: ANIME, genre: $genre, tag: $tag, sort: POPULARITY_DESC, isAdult: false) { ${CHAMPS} }
+       } }`,
+    { genre: cat.genre || null, tag: cat.tag || null, page });
+  return { animes: d.Page.media.map(normaliser), suite: !!d.Page.pageInfo?.hasNextPage };
 }
 
-async function chercher(terme) {
+async function chercher(terme, page = 1) {
   const d = await anilist(
-    `query ($q: String) { Page(perPage: 20) { media(
-       type: ANIME, search: $q, isAdult: false
-     ) { ${CHAMPS} } } }`, { q: terme });
-  return d.Page.media.map(normaliser);
+    `query ($q: String, $page: Int) {
+       Page(page: $page, perPage: 20) {
+         pageInfo { hasNextPage }
+         media(type: ANIME, search: $q, isAdult: false) { ${CHAMPS} }
+       } }`, { q: terme, page });
+  return { animes: d.Page.media.map(normaliser), suite: !!d.Page.pageInfo?.hasNextPage };
 }
 
 /* Rouvrir la même fiche dans la session ne redemande rien : une série ne
@@ -626,29 +633,78 @@ function construireCategories() {
   chargerCategorie();
 }
 
-async function chargerCategorie() {
+/* Trente séries par catégorie suffisent à se faire une idée, pas à fouiller.
+   Le bouton ajoute les suivantes à la suite plutôt que de remplacer la grille :
+   on garde sous les yeux ce qu'on vient de parcourir.
+
+   Un état par liste — la page atteinte, s'il reste une suite, un chargement en
+   cours — pour que changer de catégorie pendant un chargement ne mélange pas
+   les résultats de deux genres. */
+const pagination = {
+  categorie: { page: 1, suite: false, occupe: false, jeton: 0 },
+  recherche: { page: 1, suite: false, occupe: false, terme: "" }
+};
+
+function majBoutonPlus(id, etat, libelle) {
+  const btn = $(id);
+  btn.hidden = !etat.suite;
+  btn.disabled = etat.occupe;
+  btn.textContent = etat.occupe ? "Chargement…" : libelle;
+}
+
+async function chargerCategorie(suivante = false) {
   const cat = CATEGORIES[categorieActive];
   const grille = $("categorie-liste");
+  const etat = pagination.categorie;
 
-  $("categorie-note").textContent = cat.tag
-    ? `« ${cat.nom} » est une étiquette AniList, plus fine qu'un genre.`
-    : `Genre « ${cat.nom} », classé par popularité.`;
+  /* Le verrou ne vaut que pour « Charger plus », où deux clics rapides
+     ajouteraient deux fois la même page. Changer de catégorie doit toujours
+     passer, quitte à abandonner le chargement en cours : sinon un genre lent
+     empêche d'en ouvrir un autre. */
+  if (suivante && etat.occupe) return;
 
-  grille.innerHTML = `<p class="loading">Chargement…</p>`;
+  if (!suivante) {
+    etat.page = 1;
+    etat.suite = false;
+    etat.jeton++;
+    $("categorie-note").textContent = cat.tag
+      ? `« ${cat.nom} » est une étiquette AniList, plus fine qu'un genre.`
+      : `Genre « ${cat.nom} », classé par popularité.`;
+    grille.innerHTML = `<p class="loading">Chargement…</p>`;
+    $("categorie-plus").hidden = true;
+  }
+
+  const mien = etat.jeton;
+  etat.occupe = true;
+  majBoutonPlus("categorie-plus", etat, "Charger plus de séries");
 
   try {
-    const animes = await parCategorie(cat);
-    grille.innerHTML = "";
-    if (!animes.length) {
+    const { animes, suite } = await parCategorie(cat, etat.page);
+    if (mien !== etat.jeton) return;    // on a changé de catégorie entre-temps
+
+    if (!suivante) grille.innerHTML = "";
+    if (!animes.length && !suivante) {
       grille.innerHTML = `<p class="loading">Aucun résultat pour cette catégorie.</p>`;
       return;
     }
+
     animes.forEach((a) => grille.appendChild(carte(a, "populaire")));
+    etat.suite = suite;
+    etat.page++;
   } catch (err) {
+    if (mien !== etat.jeton) return;
     console.error("Catégorie :", err);
-    grille.innerHTML = `<p class="loading">Indisponible (${escapeHtml(err.message)}).</p>`;
+    if (suivante) toast(`Chargement impossible : ${err.message}`);
+    else grille.innerHTML = `<p class="loading">Indisponible (${escapeHtml(err.message)}).</p>`;
+  } finally {
+    if (mien === etat.jeton) {
+      etat.occupe = false;
+      majBoutonPlus("categorie-plus", etat, "Charger plus de séries");
+    }
   }
 }
+
+$("categorie-plus").addEventListener("click", () => chargerCategorie(true));
 
 /* ══════════════════ Recherche ══════════════════ */
 
@@ -661,6 +717,7 @@ $("search-input").addEventListener("input", () => {
   if (terme.length < 2) {
     jeton++;
     $("search-results").hidden = true;
+    $("search-plus").hidden = true;
     $("search-input").classList.remove("is-searching");
     return;
   }
@@ -676,31 +733,55 @@ $("search-form").addEventListener("submit", (e) => {
   if (terme) lancerRecherche(terme);
 });
 
-async function lancerRecherche(terme) {
-  const mien = ++jeton;
+async function lancerRecherche(terme, suivante = false) {
+  const mien = suivante ? jeton : ++jeton;
   const box = $("search-results");
+  const etat = pagination.recherche;
+
+  if (suivante && etat.occupe) return;
   box.hidden = false;
 
+  if (!suivante) {
+    etat.page = 1;
+    etat.suite = false;
+    etat.terme = terme;
+    box.innerHTML = `<h2 class="section-title">Résultats</h2>
+      <div class="grille" id="search-grille"></div>`;
+    $("search-plus").hidden = true;
+  }
+
+  etat.occupe = true;
+  majBoutonPlus("search-plus", etat, "Charger plus de résultats");
+
   try {
-    const animes = await chercher(terme);
+    const { animes, suite } = await chercher(terme, etat.page);
     if (mien !== jeton) return;   // une frappe plus récente a pris le relais
 
-    box.innerHTML = `<h2 class="section-title">Résultats</h2>`;
-    if (!animes.length) {
-      box.innerHTML += `<p class="section-note">Rien pour « ${escapeHtml(terme)} ».</p>`;
+    const grille = $("search-grille");
+    if (!animes.length && !suivante) {
+      box.innerHTML = `<h2 class="section-title">Résultats</h2>
+        <p class="section-note">Rien pour « ${escapeHtml(terme)} ».</p>`;
       return;
     }
-    const grille = document.createElement("div");
-    grille.className = "grille";
-    animes.forEach((a) => grille.appendChild(carte(a, "populaire")));
-    box.appendChild(grille);
+
+    animes.forEach((a) => grille?.appendChild(carte(a, "populaire")));
+    etat.suite = suite;
+    etat.page++;
   } catch (err) {
     if (mien !== jeton) return;
-    box.innerHTML = `<p class="section-note">Recherche impossible : ${escapeHtml(err.message)}.</p>`;
+    if (suivante) toast(`Chargement impossible : ${err.message}`);
+    else box.innerHTML = `<p class="section-note">Recherche impossible : ${escapeHtml(err.message)}.</p>`;
   } finally {
-    if (mien === jeton) $("search-input").classList.remove("is-searching");
+    if (mien === jeton) {
+      etat.occupe = false;
+      majBoutonPlus("search-plus", etat, "Charger plus de résultats");
+      $("search-input").classList.remove("is-searching");
+    }
   }
 }
+
+$("search-plus").addEventListener("click", () =>
+  lancerRecherche(pagination.recherche.terme, true));
 
 /* ══════════════════ Cartes ══════════════════ */
 

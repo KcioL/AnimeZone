@@ -761,6 +761,10 @@ button, input { font: inherit; color: inherit; }
 
 .search-results { margin: 14px 0 8px; }
 
+.charger-plus { display: flex; justify-content: center; margin: 26px 0 4px; }
+.charger-plus .btn-ghost { padding: 11px 26px; font-size: 0.9rem; }
+.charger-plus .btn-ghost:disabled { opacity: 0.55; cursor: default; }
+
 /* ── Catégories ───────────────────────────── */
 
 .categories { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
