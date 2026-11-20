@@ -1725,6 +1725,19 @@ $("fiche-modifier").addEventListener("click", () => {
   if (s) ouvrirSerie(s);
 });
 
+/* Même principe dans le formulaire : choisir « Terminé » remplit les épisodes
+   vus, et renseigner le total après coup les complète aussi. On ne touche
+   jamais à une valeur saisie exprès au-delà du total — c'est le serveur qui
+   la refuserait. */
+function completerSiTermine() {
+  if ($("serie-statut").value !== "termine") return;
+  const total = parseInt($("serie-episodes").value, 10);
+  if (Number.isInteger(total) && total > 0) $("serie-vus").value = total;
+}
+
+$("serie-statut").addEventListener("change", completerSiTermine);
+$("serie-episodes").addEventListener("input", completerSiTermine);
+
 $("serie-retirer-image").addEventListener("click", () => {
   couvertureChoisie = null;
   $("serie-fichier").value = "";
@@ -1759,6 +1772,8 @@ $("serie-valider").addEventListener("click", async () => {
   let vus = Math.min(Math.max(parseInt($("serie-vus").value, 10) || 0, 0), 5000);
   // Le serveur refuse une progression supérieure au total annoncé.
   if (episodes && vus > episodes) vus = episodes;
+  // Terminée veut dire vue en entier, quelle que soit la valeur du champ.
+  if (episodes && $("serie-statut").value === "termine") vus = episodes;
 
   const sur = echelleRangee($("serie-sur").value);
   const brute = parseInt($("serie-note").value, 10);
@@ -2662,11 +2677,27 @@ $("ep-choisir").addEventListener("click", async () => {
   toast("Progression mise à jour.");
 });
 
+/* Marquer une série terminée, c'est dire qu'on l'a vue en entier : compter
+   les épisodes à la main ensuite est une corvée qui n'apprend rien au site.
+   Le total n'est pas toujours connu — une série saisie à la main peut l'avoir
+   laissé vide — et dans ce cas il n'y a rien à déduire. */
 document.querySelectorAll(".statut").forEach((btn) => {
   btn.addEventListener("click", async () => {
     const s = listeCache.find((x) => x.id === ficheCourante?.id);
     if (!s) return;
-    await majSuivi(s.id, { statut: btn.dataset.statut });
+
+    const statut = btn.dataset.statut;
+    const champs = { statut };
+
+    if (statut === "termine" && s.episodes > 0 && s.vus !== s.episodes) {
+      champs.vus = s.episodes;
+    }
+
+    await majSuivi(s.id, champs);
+
+    if (statut === "termine" && !s.episodes) {
+      toast("Série terminée. Renseigne son nombre d'épisodes pour compléter ta progression.");
+    }
   });
 });
 
