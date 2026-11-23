@@ -586,6 +586,9 @@ function showView(nom) {
      la hauteur de la grille qu'on vient de réafficher. */
   const cible = (nom === "fiche" || nom === "profil") ? 0 : (defilements[nom] || 0);
   requestAnimationFrame(() => window.scrollTo(0, cible));
+
+  // Comptage des visites par onglet pour le tableau de bord (voir suivi.js)
+  window.suivi?.page(nom);
 }
 
 /* ══════════════════ À venir ══════════════════ */
@@ -724,13 +727,18 @@ $("search-input").addEventListener("input", () => {
 
   $("search-input").classList.add("is-searching");
   minuteur = setTimeout(() => lancerRecherche(terme), 350);
+  // Tableau de bord : la recherche est comptée quand on s'arrête d'écrire (pas chaque lettre)
+  clearTimeout(minuteurRechercheSuivie);
+  minuteurRechercheSuivie = setTimeout(() => window.suivi?.recherche(terme), 2000);
 });
+let minuteurRechercheSuivie = null;
 
 $("search-form").addEventListener("submit", (e) => {
   e.preventDefault();
   clearTimeout(minuteur);
   const terme = $("search-input").value.trim();
-  if (terme) lancerRecherche(terme);
+  clearTimeout(minuteurRechercheSuivie);
+  if (terme) { lancerRecherche(terme); window.suivi?.recherche(terme); }
 });
 
 async function lancerRecherche(terme, suivante = false) {
@@ -1910,6 +1918,9 @@ $("serie-valider").addEventListener("click", async () => {
     } else {
       await setDoc(ref, donnees);
       toast(`${titre} est dans ta liste.`);
+      // Tableau de bord : un ajout à la main compte aussi comme un ajout à la liste
+      window.suivi?.contenu("ajout", donnees.id, titre);
+      window.suivi?.action("ajout-liste");
     }
     fermerSerie();
   } catch (err) {
@@ -2614,6 +2625,7 @@ $("import-valider").addEventListener("click", async () => {
       await lot.commit();
     }
 
+    window.suivi?.action("import-liste"); // tableau de bord : une importation de liste
     $("import-screen").hidden = true;
     $("import-texte").value = "";
     toast(reordonner
@@ -2635,6 +2647,8 @@ function ouvrirFiche(a) {
   ficheCourante = a;
   majFiche();
   showView("fiche");
+  // Tableau de bord : les animes les plus consultés (voir suivi.js)
+  if (a && a.id) window.suivi?.contenu("anime", a.id, a.title);
 }
 
 function majFiche() {
@@ -2714,6 +2728,9 @@ $("fiche-ajouter").addEventListener("click", async () => {
       format: (a.format || "").slice(0, 20)
     });
     toast(`${a.title} est dans ta liste.`);
+    // Tableau de bord : les animes les plus ajoutés aux listes
+    window.suivi?.contenu("ajout", a.id, a.title);
+    window.suivi?.action("ajout-liste");
   } catch (err) {
     console.error("Ajout :", err.code, err.message);
     toast("L'ajout a échoué.");
