@@ -180,15 +180,17 @@ async function parCategorie(cat, page = 1) {
    Un seuil de popularité écarte les séries à deux votes : une obscurité notée
    96 par quatre personnes n'est pas une découverte, c'est du bruit statistique
    qui repousse hors de l'écran les séries réellement acclamées. */
-async function parSaison(saison, annee, page = 1, seuil = 2000) {
+async function parSaison(saison, annee, page = 1, seuil = 2000, cat = null) {
   const d = await anilist(
-    `query ($saison: MediaSeason, $annee: Int, $page: Int, $seuil: Int) {
+    `query ($saison: MediaSeason, $annee: Int, $page: Int, $seuil: Int,
+            $genre: String, $tag: String) {
        Page(page: $page, perPage: 30) {
          pageInfo { hasNextPage }
          media(type: ANIME, season: $saison, seasonYear: $annee,
+               genre: $genre, tag: $tag,
                sort: SCORE_DESC, isAdult: false, popularity_greater: $seuil) { ${CHAMPS} }
        } }`,
-    { saison, annee, page, seuil });
+    { saison, annee, page, seuil, genre: cat?.genre || null, tag: cat?.tag || null });
   return { animes: d.Page.media.map(normaliser), suite: !!d.Page.pageInfo?.hasNextPage };
 }
 
@@ -755,7 +757,32 @@ function saisonActuelle() {
   return { saison: ORDRE_SAISONS[i].cle, annee: d.getFullYear() };
 }
 
-const etatSaison = { ...saisonActuelle(), page: 1, suite: false, occupe: false, jeton: 0, seuil: 2000 };
+/* « Tous » en tête : le classement d'une saison tous genres confondus est la
+   vue par défaut, le genre vient le restreindre. Le reste réutilise la liste
+   des catégories, pour qu'un genre ajouté là le soit partout d'un coup. */
+const GENRES_SAISON = [{ nom: "Tous genres" }, ...CATEGORIES];
+
+const etatSaison = {
+  ...saisonActuelle(),
+  page: 1, suite: false, occupe: false, jeton: 0, seuil: 2000, genre: 0
+};
+
+function construireGenresSaison() {
+  const zone = $("saison-genres");
+  if (zone.children.length) return;
+
+  GENRES_SAISON.forEach((cat, i) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "categorie" + (i === 0 ? " is-active" : "");
+    btn.textContent = cat.nom;
+    btn.addEventListener("click", () => {
+      etatSaison.genre = i;
+      chargerSaison();
+    });
+    zone.appendChild(btn);
+  });
+}
 
 const PREMIERE_ANNEE = 1960;
 
@@ -816,7 +843,11 @@ $("annee-plus").addEventListener("click", () => {
 
 async function chargerSaison(suivante = false) {
   construireSaisons();
+  construireGenresSaison();
   majChoixSaison();
+
+  $("saison-genres").querySelectorAll(".categorie").forEach((b, i) =>
+    b.classList.toggle("is-active", i === etatSaison.genre));
 
   const grille = $("saison-liste");
   if (suivante && etatSaison.occupe) return;
@@ -830,8 +861,13 @@ async function chargerSaison(suivante = false) {
     etatSaison.jeton++;
     // « de été » ne se dit pas : la saison commençant par une voyelle s'élide.
     const article = /^[aeiouéèêh]/i.test(nomSaison) ? "d'" : "de ";
+    const cat = GENRES_SAISON[etatSaison.genre];
+    // L'incise du genre n'apparaît que s'il y en a un : sans elle, la virgule
+    // qui la fermait resterait orpheline.
+    const precision = etatSaison.genre === 0 ? " " : `, genre « ${cat.nom} », `;
     $("saison-note").textContent =
-      `Les séries ${article}${nomSaison.toLowerCase()} ${etatSaison.annee} les mieux notées par le public d'AniList.`;
+      `Les séries ${article}${nomSaison.toLowerCase()} ${etatSaison.annee}${precision}`
+      + `les mieux notées par le public d'AniList.`;
     grille.innerHTML = `<p class="loading">Chargement…</p>`;
     $("saison-plus").hidden = true;
   }
@@ -841,8 +877,9 @@ async function chargerSaison(suivante = false) {
   majBoutonPlus("saison-plus", etatSaison, "Charger plus de séries");
 
   try {
+    const cat = GENRES_SAISON[etatSaison.genre];
     let { animes, suite } = await parSaison(
-      etatSaison.saison, etatSaison.annee, etatSaison.page, etatSaison.seuil);
+      etatSaison.saison, etatSaison.annee, etatSaison.page, etatSaison.seuil, cat);
 
     /* Deux mille votes est un seuil raisonnable pour les saisons récentes,
        inatteignable pour celles d'avant l'arrivée d'AniList. Plutôt qu'une
@@ -850,14 +887,16 @@ async function chargerSaison(suivante = false) {
        les pages suivantes de la même saison. */
     if (!animes.length && !suivante && etatSaison.seuil > 0) {
       etatSaison.seuil = 0;
-      ({ animes, suite } = await parSaison(etatSaison.saison, etatSaison.annee, 1, 0));
+      ({ animes, suite } = await parSaison(etatSaison.saison, etatSaison.annee, 1, 0, cat));
     }
 
     if (mien !== etatSaison.jeton) return;
 
     if (!suivante) grille.innerHTML = "";
     if (!animes.length && !suivante) {
-      grille.innerHTML = `<p class="loading">Aucune série référencée pour cette saison.</p>`;
+      grille.innerHTML = etatSaison.genre === 0
+        ? `<p class="loading">Aucune série référencée pour cette saison.</p>`
+        : `<p class="loading">Aucune série de ce genre pour cette saison. Essaie « Tous genres ».</p>`;
       return;
     }
 

@@ -794,6 +794,10 @@ button, input { font: inherit; color: inherit; }
 }
 
 .saisons { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Les genres se posent sous le choix de saison : deux axes de filtrage,
+   le plus large au-dessus. */
+#saison-genres { margin: 4px 0 12px; }
 .saisons .categorie:disabled { opacity: 0.35; cursor: default; }
 .saisons .categorie:disabled:hover { border-color: var(--line); color: var(--muted); }
 
