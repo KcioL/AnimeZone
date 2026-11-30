@@ -48,6 +48,7 @@ const CHAMPS = `
   season
   seasonYear
   genres
+  averageScore
   popularity
   favourites
   startDate { year month day }
@@ -99,6 +100,8 @@ const normaliser = (m) => ({
   saison:    m.season || "",
   annee:     m.seasonYear || m.startDate?.year || null,
   genres:    m.genres || [],
+  // Note du public AniList, sur 100. Distincte de la tienne, qui est privée.
+  score:     m.averageScore || null,
   hype:      m.popularity || 0,
   favoris:   m.favourites || 0,
   debut:     m.startDate || null,
@@ -168,6 +171,24 @@ async function parCategorie(cat, page = 1) {
          media(type: ANIME, genre: $genre, tag: $tag, sort: POPULARITY_DESC, isAdult: false) { ${CHAMPS} }
        } }`,
     { genre: cat.genre || null, tag: cat.tag || null, page });
+  return { animes: d.Page.media.map(normaliser), suite: !!d.Page.pageInfo?.hasNextPage };
+}
+
+/* Les mieux notés d'une saison donnée. AniList trie lui-même par score, ce
+   qui évite de rapatrier une saison entière pour la classer ici.
+
+   Un seuil de popularité écarte les séries à deux votes : une obscurité notée
+   96 par quatre personnes n'est pas une découverte, c'est du bruit statistique
+   qui repousse hors de l'écran les séries réellement acclamées. */
+async function parSaison(saison, annee, page = 1, seuil = 2000) {
+  const d = await anilist(
+    `query ($saison: MediaSeason, $annee: Int, $page: Int, $seuil: Int) {
+       Page(page: $page, perPage: 30) {
+         pageInfo { hasNextPage }
+         media(type: ANIME, season: $saison, seasonYear: $annee,
+               sort: SCORE_DESC, isAdult: false, popularity_greater: $seuil) { ${CHAMPS} }
+       } }`,
+    { saison, annee, page, seuil });
   return { animes: d.Page.media.map(normaliser), suite: !!d.Page.pageInfo?.hasNextPage };
 }
 
@@ -586,9 +607,6 @@ function showView(nom) {
      la hauteur de la grille qu'on vient de réafficher. */
   const cible = (nom === "fiche" || nom === "profil") ? 0 : (defilements[nom] || 0);
   requestAnimationFrame(() => window.scrollTo(0, cible));
-
-  // Comptage des visites par onglet pour le tableau de bord (voir suivi.js)
-  window.suivi?.page(nom);
 }
 
 /* ══════════════════ À venir ══════════════════ */
@@ -709,6 +727,177 @@ async function chargerCategorie(suivante = false) {
 
 $("categorie-plus").addEventListener("click", () => chargerCategorie(true));
 
+/* ══════════════════ Mieux notés par saison ══════════════════
+
+   Les catégories montrent ce qui est populaire ; une saison montre ce qui a
+   été acclamé à un moment donné. C'est là que se trouvent les séries ratées :
+   celles d'un trimestre où l'on regardait autre chose.
+
+   Les notes viennent d'AniList, pas de TMDB. Deux raisons tiennent à la
+   nature d'un site sans serveur : TMDB exige une clé d'API, qui serait lisible
+   par quiconque ouvre le code de la page, et son catalogue d'animation
+   japonaise fusionne souvent plusieurs saisons sous une seule fiche, ce qui
+   rend le rapprochement titre par titre peu fiable. AniList note la même
+   chose, le fait par saison, et répond déjà à toutes les autres pages du site.
+   ════════════════════════════════════════════════════════════ */
+
+const ORDRE_SAISONS = [
+  { cle: "WINTER", nom: "Hiver",     mois: 0 },
+  { cle: "SPRING", nom: "Printemps", mois: 3 },
+  { cle: "SUMMER", nom: "Été",       mois: 6 },
+  { cle: "FALL",   nom: "Automne",   mois: 9 }
+];
+
+/* Saison en cours, déduite du mois : janvier-mars = hiver, etc. */
+function saisonActuelle() {
+  const d = new Date();
+  const i = Math.floor(d.getMonth() / 3);
+  return { saison: ORDRE_SAISONS[i].cle, annee: d.getFullYear() };
+}
+
+const etatSaison = { ...saisonActuelle(), page: 1, suite: false, occupe: false, jeton: 0, seuil: 2000 };
+
+const PREMIERE_ANNEE = 1960;
+
+function construireSaisons() {
+  const zone = $("saisons");
+  if (zone.children.length) return;
+
+  ORDRE_SAISONS.forEach((s) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "categorie";
+    btn.dataset.saison = s.cle;
+    btn.textContent = s.nom;
+    btn.addEventListener("click", () => {
+      etatSaison.saison = s.cle;
+      chargerSaison();
+    });
+    zone.appendChild(btn);
+  });
+}
+
+function majChoixSaison() {
+  $("annee-valeur").textContent = etatSaison.annee;
+
+  const actuelle = saisonActuelle();
+  // On ne propose pas d'aller au-delà de la saison en cours : il n'y a pas
+  // encore de notes pour ce qui n'a pas été diffusé.
+  $("annee-plus").disabled  = etatSaison.annee >= actuelle.annee;
+  $("annee-moins").disabled = etatSaison.annee <= PREMIERE_ANNEE;
+
+  $("saisons").querySelectorAll(".categorie").forEach((b) => {
+    const trop = etatSaison.annee === actuelle.annee
+      && ORDRE_SAISONS.findIndex((s) => s.cle === b.dataset.saison)
+         > ORDRE_SAISONS.findIndex((s) => s.cle === actuelle.saison);
+    b.disabled = trop;
+    b.classList.toggle("is-active", b.dataset.saison === etatSaison.saison);
+  });
+}
+
+$("annee-moins").addEventListener("click", () => {
+  if (etatSaison.annee <= PREMIERE_ANNEE) return;
+  etatSaison.annee--;
+  chargerSaison();
+});
+
+$("annee-plus").addEventListener("click", () => {
+  if (etatSaison.annee >= saisonActuelle().annee) return;
+  etatSaison.annee++;
+  // Reculer dans le temps peut laisser une saison qui n'existe pas encore.
+  const actuelle = saisonActuelle();
+  if (etatSaison.annee === actuelle.annee
+      && ORDRE_SAISONS.findIndex((s) => s.cle === etatSaison.saison)
+         > ORDRE_SAISONS.findIndex((s) => s.cle === actuelle.saison)) {
+    etatSaison.saison = actuelle.saison;
+  }
+  chargerSaison();
+});
+
+async function chargerSaison(suivante = false) {
+  construireSaisons();
+  majChoixSaison();
+
+  const grille = $("saison-liste");
+  if (suivante && etatSaison.occupe) return;
+
+  const nomSaison = ORDRE_SAISONS.find((s) => s.cle === etatSaison.saison)?.nom || "";
+
+  if (!suivante) {
+    etatSaison.page = 1;
+    etatSaison.suite = false;
+    etatSaison.seuil = 2000;
+    etatSaison.jeton++;
+    // « de été » ne se dit pas : la saison commençant par une voyelle s'élide.
+    const article = /^[aeiouéèêh]/i.test(nomSaison) ? "d'" : "de ";
+    $("saison-note").textContent =
+      `Les séries ${article}${nomSaison.toLowerCase()} ${etatSaison.annee} les mieux notées par le public d'AniList.`;
+    grille.innerHTML = `<p class="loading">Chargement…</p>`;
+    $("saison-plus").hidden = true;
+  }
+
+  const mien = etatSaison.jeton;
+  etatSaison.occupe = true;
+  majBoutonPlus("saison-plus", etatSaison, "Charger plus de séries");
+
+  try {
+    let { animes, suite } = await parSaison(
+      etatSaison.saison, etatSaison.annee, etatSaison.page, etatSaison.seuil);
+
+    /* Deux mille votes est un seuil raisonnable pour les saisons récentes,
+       inatteignable pour celles d'avant l'arrivée d'AniList. Plutôt qu'une
+       page vide, on redemande sans filtre — et on garde ce seuil abaissé pour
+       les pages suivantes de la même saison. */
+    if (!animes.length && !suivante && etatSaison.seuil > 0) {
+      etatSaison.seuil = 0;
+      ({ animes, suite } = await parSaison(etatSaison.saison, etatSaison.annee, 1, 0));
+    }
+
+    if (mien !== etatSaison.jeton) return;
+
+    if (!suivante) grille.innerHTML = "";
+    if (!animes.length && !suivante) {
+      grille.innerHTML = `<p class="loading">Aucune série référencée pour cette saison.</p>`;
+      return;
+    }
+
+    animes.forEach((a) => grille.appendChild(carte(a, "saison")));
+    etatSaison.suite = suite;
+    etatSaison.page++;
+  } catch (err) {
+    if (mien !== etatSaison.jeton) return;
+    console.error("Saison :", err);
+    if (suivante) toast(`Chargement impossible : ${err.message}`);
+    else grille.innerHTML = `<p class="loading">Indisponible (${escapeHtml(err.message)}).</p>`;
+  } finally {
+    if (mien === etatSaison.jeton) {
+      etatSaison.occupe = false;
+      majBoutonPlus("saison-plus", etatSaison, "Charger plus de séries");
+    }
+  }
+}
+
+$("saison-plus").addEventListener("click", () => chargerSaison(true));
+
+/* Deux façons de parcourir, une seule à l'écran : empilées, la page devient
+   interminable et le second mode passe inaperçu. */
+let saisonChargee = false;
+
+document.querySelectorAll(".sous-onglet").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const mode = btn.dataset.mode;
+    document.querySelectorAll(".sous-onglet").forEach((b) =>
+      b.classList.toggle("is-active", b === btn));
+    $("mode-categorie").hidden = mode !== "categorie";
+    $("mode-saison").hidden    = mode !== "saison";
+
+    if (mode === "saison" && !saisonChargee) {
+      saisonChargee = true;
+      chargerSaison();
+    }
+  });
+});
+
 /* ══════════════════ Recherche ══════════════════ */
 
 let minuteur = null, jeton = 0;
@@ -727,18 +916,13 @@ $("search-input").addEventListener("input", () => {
 
   $("search-input").classList.add("is-searching");
   minuteur = setTimeout(() => lancerRecherche(terme), 350);
-  // Tableau de bord : la recherche est comptée quand on s'arrête d'écrire (pas chaque lettre)
-  clearTimeout(minuteurRechercheSuivie);
-  minuteurRechercheSuivie = setTimeout(() => window.suivi?.recherche(terme), 2000);
 });
-let minuteurRechercheSuivie = null;
 
 $("search-form").addEventListener("submit", (e) => {
   e.preventDefault();
   clearTimeout(minuteur);
   const terme = $("search-input").value.trim();
-  clearTimeout(minuteurRechercheSuivie);
-  if (terme) { lancerRecherche(terme); window.suivi?.recherche(terme); }
+  if (terme) lancerRecherche(terme);
 });
 
 async function lancerRecherche(terme, suivante = false) {
@@ -824,6 +1008,7 @@ function carte(a, genre) {
     <span class="carte-img">
       ${jaquette(a.cover, a.title)}
       ${genre === "avenir" ? `<span class="carte-hype">${nombreCourt(a.hype)} en attente</span>` : ""}
+      ${genre === "saison" && a.score ? `<span class="carte-score">${a.score} %</span>` : ""}
       ${suivi ? `<span class="carte-suivi">Suivi</span>` : ""}
       ${bandeau ? `<span class="carte-bandeau">${escapeHtml(bandeau)}</span>` : ""}
     </span>
@@ -1918,9 +2103,6 @@ $("serie-valider").addEventListener("click", async () => {
     } else {
       await setDoc(ref, donnees);
       toast(`${titre} est dans ta liste.`);
-      // Tableau de bord : un ajout à la main compte aussi comme un ajout à la liste
-      window.suivi?.contenu("ajout", donnees.id, titre);
-      window.suivi?.action("ajout-liste");
     }
     fermerSerie();
   } catch (err) {
@@ -2625,7 +2807,6 @@ $("import-valider").addEventListener("click", async () => {
       await lot.commit();
     }
 
-    window.suivi?.action("import-liste"); // tableau de bord : une importation de liste
     $("import-screen").hidden = true;
     $("import-texte").value = "";
     toast(reordonner
@@ -2647,8 +2828,6 @@ function ouvrirFiche(a) {
   ficheCourante = a;
   majFiche();
   showView("fiche");
-  // Tableau de bord : les animes les plus consultés (voir suivi.js)
-  if (a && a.id) window.suivi?.contenu("anime", a.id, a.title);
 }
 
 function majFiche() {
@@ -2728,9 +2907,6 @@ $("fiche-ajouter").addEventListener("click", async () => {
       format: (a.format || "").slice(0, 20)
     });
     toast(`${a.title} est dans ta liste.`);
-    // Tableau de bord : les animes les plus ajoutés aux listes
-    window.suivi?.contenu("ajout", a.id, a.title);
-    window.suivi?.action("ajout-liste");
   } catch (err) {
     console.error("Ajout :", err.code, err.message);
     toast("L'ajout a échoué.");

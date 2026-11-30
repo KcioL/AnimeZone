@@ -765,6 +765,55 @@ button, input { font: inherit; color: inherit; }
 .charger-plus .btn-ghost { padding: 11px 26px; font-size: 0.9rem; }
 .charger-plus .btn-ghost:disabled { opacity: 0.55; cursor: default; }
 
+/* ── Sous-onglets de Découvrir ────────────── */
+
+.sous-onglets {
+  display: flex; gap: 4px; margin: 26px 0 18px;
+  padding: 4px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--line);
+  width: fit-content; max-width: 100%;
+}
+
+.sous-onglet {
+  background: none; border: none; border-radius: 999px;
+  padding: 9px 18px; color: var(--muted);
+  font: inherit; font-size: 0.88rem; cursor: pointer; white-space: nowrap;
+  touch-action: manipulation;
+  transition: background 0.15s, color 0.15s;
+}
+.sous-onglet:hover { color: var(--text); }
+.sous-onglet.is-active {
+  background: var(--raised); color: var(--accent); font-weight: 600;
+}
+
+/* ── Choix de la saison ───────────────────── */
+
+.saison-choix {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 14px; margin-bottom: 14px;
+}
+
+.saisons { display: flex; flex-wrap: wrap; gap: 8px; }
+.saisons .categorie:disabled { opacity: 0.35; cursor: default; }
+.saisons .categorie:disabled:hover { border-color: var(--line); color: var(--muted); }
+
+.annee-choix { display: flex; align-items: center; gap: 10px; }
+.annee-choix .btn-rond { width: 36px; height: 36px; font-size: 1.1rem; }
+
+.annee-valeur {
+  font-family: var(--font-display); font-weight: 600;
+  font-size: 1.25rem; min-width: 4ch; text-align: center;
+}
+
+/* Note du public, en haut à gauche de la jaquette — là où « en attente »
+   se place dans l'onglet À venir : une seule information chaude par carte. */
+.carte-score {
+  position: absolute; top: 8px; left: 8px;
+  padding: 3px 9px; border-radius: 999px;
+  font-size: 0.72rem; font-weight: 600;
+  color: #08131A; background: var(--accent);
+}
+
 /* ── Catégories ───────────────────────────── */
 
 .categories { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
@@ -1234,6 +1283,13 @@ button, input { font: inherit; color: inherit; }
   .succes-grille { grid-template-columns: 1fr; }
   .rattrapage { flex-direction: column; align-items: stretch; }
   .rattrapage .btn-ghost { width: 100%; padding: 11px; }
+
+  /* Les deux sous-onglets se partagent la largeur plutôt que de déborder. */
+  .sous-onglets { width: 100%; }
+  .sous-onglet { flex: 1; padding: 10px 8px; font-size: 0.82rem; }
+
+  .saison-choix { flex-direction: column; align-items: stretch; gap: 12px; }
+  .annee-choix { justify-content: center; }
 
   .profils { grid-template-columns: 1fr; }
   .publication { flex-direction: column; align-items: stretch; }

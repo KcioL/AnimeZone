@@ -393,12 +393,37 @@
           <button type="button" id="search-plus" class="btn-ghost" hidden>Charger plus de résultats</button>
         </div>
 
-        <h2 class="section-title">Par catégorie</h2>
-        <div id="categories" class="categories" role="group" aria-label="Catégories"></div>
-        <p class="section-note" id="categorie-note"></p>
-        <div id="categorie-liste" class="grille"></div>
-        <div class="charger-plus">
-          <button type="button" id="categorie-plus" class="btn-ghost" hidden>Charger plus de séries</button>
+        <div class="sous-onglets" role="group" aria-label="Mode de découverte">
+          <button type="button" class="sous-onglet is-active" data-mode="categorie">Par catégorie</button>
+          <button type="button" class="sous-onglet" data-mode="saison">Mieux notés par saison</button>
+        </div>
+
+        <!-- ── Par catégorie ── -->
+        <div id="mode-categorie">
+          <div id="categories" class="categories" role="group" aria-label="Catégories"></div>
+          <p class="section-note" id="categorie-note"></p>
+          <div id="categorie-liste" class="grille"></div>
+          <div class="charger-plus">
+            <button type="button" id="categorie-plus" class="btn-ghost" hidden>Charger plus de séries</button>
+          </div>
+        </div>
+
+        <!-- ── Mieux notés par saison ── -->
+        <div id="mode-saison" hidden>
+          <div class="saison-choix">
+            <div class="saisons" id="saisons" role="group" aria-label="Saison"></div>
+            <div class="annee-choix">
+              <button type="button" id="annee-moins" class="btn-rond" aria-label="Année précédente">−</button>
+              <span id="annee-valeur" class="annee-valeur"></span>
+              <button type="button" id="annee-plus" class="btn-rond" aria-label="Année suivante">+</button>
+            </div>
+          </div>
+
+          <p class="section-note" id="saison-note"></p>
+          <div id="saison-liste" class="grille"></div>
+          <div class="charger-plus">
+            <button type="button" id="saison-plus" class="btn-ghost" hidden>Charger plus de séries</button>
+          </div>
         </div>
       </section>
 
@@ -653,8 +678,5 @@
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <script type="module" src="app.js"></script>
-
-  <!-- Comptage des visites pour le tableau de bord (voir suivi.js) -->
-  <script src="suivi.js" data-site="animezone" data-page="avenir" data-base="https://animezone-8d2f5-default-rtdb.europe-west1.firebasedatabase.app" defer></script>
 </body>
 </html>
