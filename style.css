@@ -761,9 +761,66 @@ button, input { font: inherit; color: inherit; }
 
 .search-results { margin: 14px 0 8px; }
 
-.charger-plus { display: flex; justify-content: center; margin: 26px 0 4px; }
+.charger-plus {
+  display: flex; flex-direction: column; align-items: center;
+  gap: 10px; margin: 26px 0 4px;
+}
+
+/* Fin de liste : discret, mais présent — l'absence de bouton ne dit rien. */
+.fin-liste {
+  margin: 0; text-align: center;
+  font-size: 0.84rem; color: var(--muted);
+  padding: 10px 16px; border-top: 1px solid var(--line);
+  width: 100%; max-width: 420px;
+}
 .charger-plus .btn-ghost { padding: 11px 26px; font-size: 0.9rem; }
 .charger-plus .btn-ghost:disabled { opacity: 0.55; cursor: default; }
+
+/* ── Calendrier des prochains épisodes ────── */
+
+.calendrier-jour {
+  margin: 26px 0 10px; font-size: 0.82rem; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.08em; color: var(--accent);
+}
+.calendrier-jour:first-child { margin-top: 10px; }
+
+/* Une ligne par épisode plutôt qu'une grille de jaquettes : ici l'information
+   qui compte est l'heure, pas l'image. */
+.episode-ligne {
+  display: flex; align-items: center; gap: 14px; width: 100%;
+  padding: 10px 12px; margin-bottom: 6px;
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: 12px; color: var(--text); font: inherit; text-align: left;
+  cursor: pointer; touch-action: manipulation;
+  transition: border-color 0.15s, transform 0.12s;
+}
+.episode-ligne:hover { border-color: var(--accent); transform: translateY(-1px); }
+
+.episode-heure {
+  flex-shrink: 0; width: 52px; text-align: center;
+  font-family: var(--font-display); font-weight: 600; font-size: 0.95rem;
+  color: var(--muted);
+}
+
+.episode-ligne img, .episode-ligne .carte-sans-image {
+  width: 40px; height: 58px; flex-shrink: 0;
+  border-radius: 6px; object-fit: cover; background: var(--raised);
+}
+.episode-ligne .carte-sans-image { font-size: 0.95rem; }
+
+.episode-infos { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+
+.episode-titre {
+  font-weight: 600; font-size: 0.92rem;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.episode-meta { font-size: 0.8rem; color: var(--muted); }
+
+.episode-retard {
+  align-self: flex-start;
+  font-size: 0.72rem; color: var(--rose);
+  border: 1px solid var(--rose); border-radius: 999px; padding: 1px 8px;
+}
 
 /* ── Sous-onglets de Découvrir ────────────── */
 
@@ -1289,6 +1346,9 @@ button, input { font: inherit; color: inherit; }
   .rattrapage .btn-ghost { width: 100%; padding: 11px; }
 
   /* Les deux sous-onglets se partagent la largeur plutôt que de déborder. */
+  .episode-ligne { gap: 10px; padding: 9px 10px; }
+  .episode-heure { width: 42px; font-size: 0.85rem; }
+
   .sous-onglets { width: 100%; }
   .sous-onglet { flex: 1; padding: 10px 8px; font-size: 0.82rem; }
 

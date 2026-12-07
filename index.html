@@ -374,12 +374,42 @@
 
       <!-- ── À venir ── -->
       <section id="view-avenir">
-        <h2 class="section-title">Les sorties les plus attendues</h2>
-        <p class="section-note">
-          Classées par nombre de personnes qui les ont déjà mises de côté — c'est
-          la mesure de la hype chez AniList.
-        </p>
-        <div id="avenir-liste" class="grille"></div>
+        <div class="sous-onglets" role="group" aria-label="Mode">
+          <button type="button" class="sous-onglet is-active" data-avenir="hype">Les plus attendues</button>
+          <button type="button" class="sous-onglet" data-avenir="mes-series">Mes prochains épisodes</button>
+        </div>
+
+        <!-- ── Les plus attendues ── -->
+        <div id="avenir-hype">
+          <p class="section-note">
+            Classées par nombre de personnes qui les ont déjà mises de côté — c'est
+            la mesure de la hype chez AniList.
+          </p>
+          <div id="avenir-liste" class="grille"></div>
+        </div>
+
+        <!-- ── Mes prochains épisodes ── -->
+        <div id="avenir-mes-series" hidden>
+          <div id="calendrier-invite" class="invite" hidden>
+            <h2 class="section-title">Tes prochains épisodes</h2>
+            <p class="section-note">
+              Les séries de ta liste encore en diffusion, avec la date de leur
+              prochain épisode. Il faut un compte pour avoir une liste.
+            </p>
+            <div class="invite-boutons">
+              <button type="button" id="calendrier-connexion" class="btn-primary">Créer mon compte</button>
+              <button type="button" id="calendrier-login" class="btn-ghost">J'ai déjà un compte</button>
+            </div>
+          </div>
+
+          <div id="calendrier-contenu" hidden>
+            <p class="section-note" id="calendrier-note"></p>
+            <div id="calendrier"></div>
+            <div class="charger-plus">
+              <button type="button" id="calendrier-relancer" class="btn-ghost" hidden>Actualiser</button>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- ── Découvrir ── -->
@@ -390,6 +420,7 @@
         </form>
         <div id="search-results" class="search-results" hidden></div>
         <div class="charger-plus">
+          <p id="search-plus-fin" class="fin-liste" hidden></p>
           <button type="button" id="search-plus" class="btn-ghost" hidden>Charger plus de résultats</button>
         </div>
 
@@ -404,7 +435,8 @@
           <p class="section-note" id="categorie-note"></p>
           <div id="categorie-liste" class="grille"></div>
           <div class="charger-plus">
-            <button type="button" id="categorie-plus" class="btn-ghost" hidden>Charger plus de séries</button>
+            <p id="categorie-plus-fin" class="fin-liste" hidden></p>
+          <button type="button" id="categorie-plus" class="btn-ghost" hidden>Charger plus de séries</button>
           </div>
         </div>
 
@@ -423,7 +455,8 @@
           <p class="section-note" id="saison-note"></p>
           <div id="saison-liste" class="grille"></div>
           <div class="charger-plus">
-            <button type="button" id="saison-plus" class="btn-ghost" hidden>Charger plus de séries</button>
+            <p id="saison-plus-fin" class="fin-liste" hidden></p>
+          <button type="button" id="saison-plus" class="btn-ghost" hidden>Charger plus de séries</button>
           </div>
         </div>
       </section>

@@ -248,8 +248,9 @@ function compteARebours(secondes) {
   const h = Math.floor((secondes % 86400) / 3600);
   const m = Math.floor((secondes % 3600) / 60);
   if (j > 0)  return `dans ${j} jour${j > 1 ? "s" : ""}${h ? ` et ${h} h` : ""}`;
-  if (h > 0)  return `dans ${h} h ${m} min`;
-  return `dans ${m} min`;
+  if (h > 0)  return `dans ${h} h${m ? ` ${m} min` : ""}`;   // « 5 h 0 min » se dit mal
+  if (m > 0)  return `dans ${m} min`;
+  return "dans un instant";
 }
 
 const nombreCourt = (n) =>
@@ -633,6 +634,188 @@ async function chargerAVenir() {
   }
 }
 
+/* ══════════════════ Mes prochains épisodes ══════════════════
+
+   Suivre dix séries en cours de diffusion veut dire retenir dix jours de
+   sortie. Le site les connaît déjà, un par un, sur chaque fiche : il suffit
+   de les rassembler.
+
+   Les dates viennent d'AniList à la demande, jamais de la fiche enregistrée :
+   une date de diffusion bouge — un épisode repoussé, une pause — et une copie
+   stockée serait fausse sans qu'on le sache.
+   ════════════════════════════════════════════════════════════ */
+
+let calendrierCharge = false;
+let calendrierOccupe = false;
+
+/* Une requête par série serait interminable avec trois cents titres. On ne
+   demande que les séries susceptibles d'être en cours : celles marquées « en
+   cours » ou « à voir » dans la liste. Une série terminée il y a dix ans n'a
+   pas de prochain épisode, l'interroger ne ferait que ralentir. */
+function seriesInterrogeables() {
+  return listeCache.filter((s) =>
+    !estLocale(s.id) && (s.statut === "en_cours" || s.statut === "a_voir"));
+}
+
+async function diffusionsEnCours(series) {
+  const trouvees = [];
+
+  for (let i = 0; i < series.length; i += 50) {
+    const paquet = series.slice(i, i + 50);
+    const d = await anilist(
+      `query ($ids: [Int]) {
+         Page(perPage: 50) {
+           media(id_in: $ids, type: ANIME) {
+             id
+             title { romaji english }
+             coverImage { large }
+             episodes
+             status
+             nextAiringEpisode { episode airingAt timeUntilAiring }
+           }
+         } }`,
+      { ids: paquet.map((s) => Number(s.id)).filter(Boolean) });
+
+    (d.Page?.media || []).forEach((m) => {
+      if (!m.nextAiringEpisode) return;
+      trouvees.push({
+        id: String(m.id),
+        title: m.title?.english || m.title?.romaji || "Sans titre",
+        cover: m.coverImage?.large || "",
+        total: m.episodes || 0,
+        ...m.nextAiringEpisode
+      });
+    });
+
+    if (i + 50 < series.length) await pause(1200);
+  }
+
+  return trouvees.sort((a, b) => a.airingAt - b.airingAt);
+}
+
+/* « Aujourd'hui » et « Demain » valent mieux qu'une date pour les deux jours
+   qui comptent ; au-delà, le jour de la semaine situe mieux qu'un compte. */
+function libelleJour(date) {
+  const jour = new Date(date); jour.setHours(0, 0, 0, 0);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const ecart = Math.round((jour - today) / 86400000);
+
+  if (ecart === 0) return "Aujourd'hui";
+  if (ecart === 1) return "Demain";
+
+  const texte = jour.toLocaleDateString("fr-FR",
+    { weekday: "long", day: "numeric", month: "long" });
+  return texte.charAt(0).toUpperCase() + texte.slice(1);
+}
+
+const heureDe = (ts) => new Date(ts * 1000)
+  .toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+
+function afficherCalendrier(episodes, interrogees) {
+  const zone = $("calendrier");
+  zone.innerHTML = "";
+
+  if (!episodes.length) {
+    zone.innerHTML = interrogees
+      ? `<p class="empty-state">Aucune de tes séries en cours n'a d'épisode programmé.
+         Elles sont peut-être toutes terminées, ou en pause entre deux saisons.</p>`
+      : `<p class="empty-state">Aucune série en cours dans ta liste.
+         Marque une série « En cours » pour la voir apparaître ici.</p>`;
+    return;
+  }
+
+  let jourCourant = "";
+
+  episodes.forEach((e) => {
+    const date = new Date(e.airingAt * 1000);
+    const jour = libelleJour(date);
+
+    if (jour !== jourCourant) {
+      jourCourant = jour;
+      const titre = document.createElement("h3");
+      titre.className = "calendrier-jour";
+      titre.textContent = jour;
+      zone.appendChild(titre);
+    }
+
+    const ligne = document.createElement("button");
+    ligne.type = "button";
+    ligne.className = "episode-ligne";
+
+    const suivi = listeCache.find((s) => s.id === e.id);
+    const retard = suivi && suivi.vus < e.episode - 1
+      ? `${e.episode - 1 - suivi.vus} épisode${e.episode - 1 - suivi.vus > 1 ? "s" : ""} de retard`
+      : "";
+
+    ligne.innerHTML = `
+      <span class="episode-heure">${heureDe(e.airingAt)}</span>
+      ${jaquette(e.cover, e.title)}
+      <span class="episode-infos">
+        <span class="episode-titre">${escapeHtml(e.title)}</span>
+        <span class="episode-meta">
+          Épisode ${e.episode}${e.total ? ` sur ${e.total}` : ""} · ${compteARebours(e.timeUntilAiring)}
+        </span>
+        ${retard ? `<span class="episode-retard">${retard}</span>` : ""}
+      </span>`;
+
+    ligne.__suivi = suivi || { id: e.id };
+    zone.appendChild(ligne);
+  });
+}
+
+async function chargerCalendrier(force = false) {
+  $("calendrier-invite").hidden  = !!currentUser;
+  $("calendrier-contenu").hidden = !currentUser;
+  if (!currentUser || calendrierOccupe) return;
+  if (calendrierCharge && !force) return;
+
+  const series = seriesInterrogeables();
+  calendrierOccupe = true;
+  calendrierCharge = true;
+
+  $("calendrier-relancer").hidden = true;
+  $("calendrier-note").textContent = "Recherche des dates de diffusion…";
+  $("calendrier").innerHTML = `<p class="loading">Chargement…</p>`;
+
+  try {
+    const episodes = await diffusionsEnCours(series);
+
+    $("calendrier-note").textContent = episodes.length
+      ? `${episodes.length} épisode${episodes.length > 1 ? "s" : ""} programmé${episodes.length > 1 ? "s" : ""}, `
+        + `sur les ${series.length} séries en cours ou à voir de ta liste.`
+      : `Rien de programmé parmi tes ${series.length} séries en cours ou à voir.`;
+
+    afficherCalendrier(episodes, series.length);
+    $("calendrier-relancer").hidden = false;
+  } catch (err) {
+    console.error("Calendrier :", err);
+    calendrierCharge = false;
+    $("calendrier-note").textContent = "";
+    $("calendrier").innerHTML =
+      `<p class="empty-state">Dates indisponibles pour le moment (${escapeHtml(err.message)}).</p>`;
+    $("calendrier-relancer").hidden = false;
+  } finally {
+    calendrierOccupe = false;
+  }
+}
+
+$("calendrier-relancer").addEventListener("click", () => chargerCalendrier(true));
+$("calendrier-connexion").addEventListener("click", () =>
+  ouvrirConnexion("Crée un compte pour suivre tes séries.", "signup"));
+$("calendrier-login").addEventListener("click", () =>
+  ouvrirConnexion(null, "login"));
+
+document.querySelectorAll("[data-avenir]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const mode = btn.dataset.avenir;
+    document.querySelectorAll("[data-avenir]").forEach((b) =>
+      b.classList.toggle("is-active", b === btn));
+    $("avenir-hype").hidden       = mode !== "hype";
+    $("avenir-mes-series").hidden = mode !== "mes-series";
+    if (mode === "mes-series") chargerCalendrier();
+  });
+});
+
 /* ══════════════════ Découvrir ══════════════════ */
 
 function construireCategories() {
@@ -664,16 +847,33 @@ function construireCategories() {
    cours — pour que changer de catégorie pendant un chargement ne mélange pas
    les résultats de deux genres. */
 const pagination = {
-  categorie: { page: 1, suite: false, occupe: false, jeton: 0 },
-  recherche: { page: 1, suite: false, occupe: false, terme: "" }
+  categorie: { page: 1, suite: false, occupe: false, jeton: 0, total: 0 },
+  recherche: { page: 1, suite: false, occupe: false, terme: "", total: 0 }
 };
 
-function majBoutonPlus(id, etat, libelle) {
+/* Un bouton qui disparaît est ambigu : on ne sait pas si on a tout vu ou si
+   quelque chose a échoué. Quand il n'y a plus de suite, une ligne le dit, avec
+   le compte de ce qui a été chargé. */
+function majBoutonPlus(id, etat, libelle, fin = null) {
   const btn = $(id);
   btn.hidden = !etat.suite;
   btn.disabled = etat.occupe;
   btn.textContent = etat.occupe ? "Chargement…" : libelle;
+
+  const msg = $(id + "-fin");
+  if (!msg) return;
+
+  // Rien à annoncer pendant un chargement, ni sur une liste vide : la grille
+  // porte alors déjà son propre message.
+  const termine = !etat.suite && !etat.occupe && etat.total > 0;
+  msg.hidden = !termine;
+  if (termine) msg.textContent = fin || `C'est tout : ${etat.total} séries au total.`;
 }
+
+const compte = (n, mot) => `${n} ${mot}${n > 1 ? "s" : ""}`;
+
+const finCategorie = (etat) =>
+  `Tu as vu les ${compte(etat.total, "série")} de cette catégorie.`;
 
 async function chargerCategorie(suivante = false) {
   const cat = CATEGORIES[categorieActive];
@@ -689,6 +889,7 @@ async function chargerCategorie(suivante = false) {
   if (!suivante) {
     etat.page = 1;
     etat.suite = false;
+    etat.total = 0;
     etat.jeton++;
     $("categorie-note").textContent = cat.tag
       ? `« ${cat.nom} » est une étiquette AniList, plus fine qu'un genre.`
@@ -712,6 +913,7 @@ async function chargerCategorie(suivante = false) {
     }
 
     animes.forEach((a) => grille.appendChild(carte(a, "populaire")));
+    etat.total += animes.length;
     etat.suite = suite;
     etat.page++;
   } catch (err) {
@@ -722,7 +924,7 @@ async function chargerCategorie(suivante = false) {
   } finally {
     if (mien === etat.jeton) {
       etat.occupe = false;
-      majBoutonPlus("categorie-plus", etat, "Charger plus de séries");
+      majBoutonPlus("categorie-plus", etat, "Charger plus de séries", finCategorie(etat));
     }
   }
 }
@@ -764,7 +966,7 @@ const GENRES_SAISON = [{ nom: "Tous genres" }, ...CATEGORIES];
 
 const etatSaison = {
   ...saisonActuelle(),
-  page: 1, suite: false, occupe: false, jeton: 0, seuil: 2000, genre: 0
+  page: 1, suite: false, occupe: false, jeton: 0, seuil: 2000, genre: 0, total: 0
 };
 
 function construireGenresSaison() {
@@ -841,6 +1043,18 @@ $("annee-plus").addEventListener("click", () => {
   chargerSaison();
 });
 
+/* On nomme la saison et le genre : « c'est tout » tout court laisserait
+   penser qu'AniList n'a rien de plus, alors que c'est ce filtre-là qui est
+   épuisé. */
+function finSaison() {
+  const nom = ORDRE_SAISONS.find((s) => s.cle === etatSaison.saison)?.nom || "";
+  const cat = GENRES_SAISON[etatSaison.genre];
+  const ou = etatSaison.genre === 0
+    ? `en ${nom.toLowerCase()} ${etatSaison.annee}`
+    : `en ${nom.toLowerCase()} ${etatSaison.annee}, genre « ${cat.nom} »`;
+  return `Tu as vu toutes les séries notées ${ou} : ${compte(etatSaison.total, "série")}.`;
+}
+
 async function chargerSaison(suivante = false) {
   construireSaisons();
   construireGenresSaison();
@@ -857,6 +1071,7 @@ async function chargerSaison(suivante = false) {
   if (!suivante) {
     etatSaison.page = 1;
     etatSaison.suite = false;
+    etatSaison.total = 0;
     etatSaison.seuil = 2000;
     etatSaison.jeton++;
     // « de été » ne se dit pas : la saison commençant par une voyelle s'élide.
@@ -874,7 +1089,7 @@ async function chargerSaison(suivante = false) {
 
   const mien = etatSaison.jeton;
   etatSaison.occupe = true;
-  majBoutonPlus("saison-plus", etatSaison, "Charger plus de séries");
+  majBoutonPlus("saison-plus", etatSaison, "Charger plus de séries", finSaison());
 
   try {
     const cat = GENRES_SAISON[etatSaison.genre];
@@ -901,6 +1116,7 @@ async function chargerSaison(suivante = false) {
     }
 
     animes.forEach((a) => grille.appendChild(carte(a, "saison")));
+    etatSaison.total += animes.length;
     etatSaison.suite = suite;
     etatSaison.page++;
   } catch (err) {
@@ -911,7 +1127,7 @@ async function chargerSaison(suivante = false) {
   } finally {
     if (mien === etatSaison.jeton) {
       etatSaison.occupe = false;
-      majBoutonPlus("saison-plus", etatSaison, "Charger plus de séries");
+      majBoutonPlus("saison-plus", etatSaison, "Charger plus de séries", finSaison());
     }
   }
 }
@@ -975,6 +1191,7 @@ async function lancerRecherche(terme, suivante = false) {
   if (!suivante) {
     etat.page = 1;
     etat.suite = false;
+    etat.total = 0;
     etat.terme = terme;
     box.innerHTML = `<h2 class="section-title">Résultats</h2>
       <div class="grille" id="search-grille"></div>`;
@@ -982,7 +1199,8 @@ async function lancerRecherche(terme, suivante = false) {
   }
 
   etat.occupe = true;
-  majBoutonPlus("search-plus", etat, "Charger plus de résultats");
+  majBoutonPlus("search-plus", etat, "Charger plus de résultats",
+    `${compte(etat.total, "résultat")} pour « ${etat.terme} », c'est tout ce qu'AniList connaît.`);
 
   try {
     const { animes, suite } = await chercher(terme, etat.page);
@@ -996,6 +1214,7 @@ async function lancerRecherche(terme, suivante = false) {
     }
 
     animes.forEach((a) => grille?.appendChild(carte(a, "populaire")));
+    etat.total += animes.length;
     etat.suite = suite;
     etat.page++;
   } catch (err) {
@@ -1005,7 +1224,8 @@ async function lancerRecherche(terme, suivante = false) {
   } finally {
     if (mien === jeton) {
       etat.occupe = false;
-      majBoutonPlus("search-plus", etat, "Charger plus de résultats");
+      majBoutonPlus("search-plus", etat, "Charger plus de résultats",
+        `${compte(etat.total, "résultat")} pour « ${etat.terme} », c'est tout ce qu'AniList connaît.`);
       $("search-input").classList.remove("is-searching");
     }
   }
@@ -1069,7 +1289,7 @@ function carte(a, genre) {
    la carte s'éclaire pourtant, parce que la surbrillance, elle, est du CSS.
    Un écouteur délégué survit à toutes les reconstructions. */
 document.addEventListener("click", async (ev) => {
-  const el = ev.target.closest?.(".carte");
+  const el = ev.target.closest?.(".carte, .episode-ligne");
   if (!el) return;
 
   if (el.__apercu) return ouvrirApercu(el.__apercu);
@@ -1113,6 +1333,7 @@ function suivreListe(uid) {
     if (ficheCourante) majFiche();
     rafraichirCartes();
     majPublication();
+    calendrierCharge = false;   // la liste a bougé : les dates seront refaites
     if (!$("view-succes").hidden) afficherSucces();
     planifierVitrine();   // les compteurs publiés suivent la liste
   }, (err) => {
@@ -1753,6 +1974,7 @@ $("publier").addEventListener("click", async () => {
       toast("Ton profil est publié.");
     }
     majPublication();
+    calendrierCharge = false;   // la liste a bougé : les dates seront refaites
     profilsCharges = false;
     chargerProfils();
   } catch (err) {
