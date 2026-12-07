@@ -3283,7 +3283,10 @@ async function chaineSuites(idsDepart, avancement) {
 
   /* Ne restent que les saisons sorties ou en cours : une saison annoncée pour
      2028 n'a pas sa place dans une liste de séries vues, et le calendrier
-     l'annonce déjà de son côté. */
+     l'annonce déjà de son côté.
+
+     Le format, lui, n'est pas filtré ici : la chaîne doit pouvoir traverser un
+     OAV pour atteindre la saison qui le suit. C'est l'affichage qui trie. */
   return [...details.values()]
     .filter((x) => !depart.has(x.id))
     .filter((x) => x.statutDiff === "FINISHED" || x.statutDiff === "RELEASING")
@@ -3294,9 +3297,43 @@ async function chaineSuites(idsDepart, avancement) {
       // Une saison encore en diffusion n'est pas terminée, quoi qu'on ait vu
       // des précédentes.
       statut: x.statutDiff === "RELEASING" ? "en_cours" : "termine",
-      garder: true
+      vraieSaison: estUneSaison(x),
+      garder: estUneSaison(x)
     }));
 }
+
+/* AniList range sous « suite » beaucoup de choses qui n'en sont pas : un OAV
+   bonus, un épisode spécial, un film qui résume la saison précédente.
+
+   Deux formats seulement sont la trame normale d'une série. « TV » va de soi.
+   « ONA » désigne une série diffusée d'abord en ligne — c'est la même chose
+   qu'une série télévisée, avec les mêmes épisodes et les mêmes saisons, et
+   c'est devenu le classement courant des productions de plateforme.
+
+   Les films comptent aussi : une suite au cinéma prolonge l'histoire aussi
+   bien qu'une saison, et rien dans le format ne distingue un vrai film-suite
+   d'un film-résumé. Puisqu'on ne peut pas trancher sur le format, on les
+   propose, et c'est le titre qui écarte les résumés quand il les annonce.
+
+   Le format court, lui, reste dehors : des épisodes de trois à huit minutes,
+   qui sont souvent des bonus accrochés à une vraie saison plutôt que la suite
+   de l'histoire. Il reste accessible d'une case à cocher, comme les OAV et
+   les spéciaux. */
+const FORMATS_SAISON = ["TV", "ONA", "MOVIE"];
+
+/* Un film-résumé se signale presque toujours dans son titre : « Recap »,
+   « Compilation », « Digest », et en japonais « Soushuuhen », qui veut
+   précisément dire compilation. Ces mots ne se trouvent pas dans le titre
+   d'une vraie suite.
+
+   C'est le seul moyen de les distinguer : AniList leur donne le même format
+   qu'aux vrais films. Un résumé dont le titre ne dit rien passera donc à
+   travers — il restera visible et décochable dans la liste. */
+const MOTS_RESUME =
+  /\b(recap|compilation|digest|summary|soushuu?hen|sou?shuuhen|total\s+movie|picture\s+drama|specials?)\b/i;
+
+const estUneSaison = (x) =>
+  FORMATS_SAISON.includes(x.format) && !MOTS_RESUME.test(x.title || "");
 
 /* ── Fenêtre de vérification ── */
 
@@ -3321,7 +3358,17 @@ function peindreSaisons() {
   const zone = $("saisons-lignes");
   zone.innerHTML = "";
 
-  saisonsTrouvees.forEach((x) => {
+  const tout = $("saisons-annexes").checked;
+  const annexes = saisonsTrouvees.filter((x) => !x.vraieSaison).length;
+
+  $("saisons-annexes-ligne").hidden = annexes === 0;
+  $("saisons-annexes-compte").textContent = annexes
+    ? `${annexes} ${annexes > 1 ? "entrées écartées" : "entrée écartée"} : OAV, spéciaux, formats courts et films-résumés.`
+    : "";
+
+  const visibles = tout ? saisonsTrouvees : saisonsTrouvees.filter((x) => x.vraieSaison);
+
+  visibles.forEach((x) => {
     const ligne = document.createElement("div");
     ligne.className = "import-ligne";
 
@@ -3348,7 +3395,8 @@ function peindreSaisons() {
     source.className = "import-source";
     source.textContent = `Suite de ${x.depuis}`
       + (x.annee ? ` · ${x.annee}` : "")
-      + (x.episodes ? ` · ${compte(x.episodes, "épisode")}` : "");
+      + (x.episodes ? ` · ${compte(x.episodes, "épisode")}` : "")
+      + (x.format ? ` · ${FORMATS[x.format] || x.format}` : "");
 
     const outils = document.createElement("div");
     outils.className = "import-outils";
@@ -3381,11 +3429,18 @@ function peindreSaisons() {
 
 function bilanSaisons() {
   const n = saisonsTrouvees.filter((x) => x.garder).length;
+  const saisons = saisonsTrouvees.filter((x) => x.vraieSaison).length;
   $("saisons-bilan").textContent = n
-    ? `${compte(n, "saison")} à ajouter sur ${saisonsTrouvees.length} trouvée${saisonsTrouvees.length > 1 ? "s" : ""}.`
-    : "Aucune saison cochée.";
+    ? `${compte(n, "entrée")} à ajouter sur ${compte(saisons, "saison")} trouvée${saisons > 1 ? "s" : ""}.`
+    : "Rien de coché.";
   $("saisons-valider").disabled = n === 0;
 }
+
+$("saisons-annexes").addEventListener("change", () => {
+  // Rendre visible une entrée annexe ne la coche pas : elle reste un ajout
+  // délibéré.
+  peindreSaisons();
+});
 
 $("saisons-fermer").addEventListener("click", fermerSaisons);
 $("saisons-annuler").addEventListener("click", fermerSaisons);
@@ -3397,8 +3452,10 @@ addEventListener("keydown", (e) => {
 });
 
 $("saisons-tout").addEventListener("click", () => {
-  const cocher = saisonsTrouvees.filter((x) => x.garder).length === 0;
-  saisonsTrouvees.forEach((x) => { x.garder = cocher; });
+  const tout = $("saisons-annexes").checked;
+  const concernees = tout ? saisonsTrouvees : saisonsTrouvees.filter((x) => x.vraieSaison);
+  const cocher = concernees.filter((x) => x.garder).length === 0;
+  concernees.forEach((x) => { x.garder = cocher; });
   peindreSaisons();
 });
 
@@ -3455,9 +3512,11 @@ async function chercherSaisons(ids, intro, vide) {
         `Recherche des autres saisons… ${faits} fiches sur ${total}.`;
     });
 
-    if (!liste.length) {
+    if (!liste.some((x) => x.vraieSaison)) {
       fermerSaisons();
-      return toast(vide);
+      return toast(liste.length
+        ? "Aucune autre saison : seulement des OAV, spéciaux ou films."
+        : vide);
     }
     ouvrirSaisons(liste, intro);
   } catch (err) {
