@@ -3219,7 +3219,7 @@ const CHAMPS_SUITE = `
   title { romaji english }
   coverImage { large }
   startDate { year }
-  relations { edges { relationType node { id type } } }
+  relations { edges { relationType node { id type format } } }
 `;
 
 /* Parcours en largeur : on part des séries connues, on récupère leurs suites,
@@ -3234,7 +3234,8 @@ async function chaineSuites(idsDepart, avancement) {
   const depart = new Set(idsDepart.map(String));
   const vus = new Set(depart);
   const details = new Map();
-  const parent  = new Map();   // identifiant → titre de la série qui précède
+  const parent  = new Map();   // identifiant → titre de la fiche qui précède
+  const origine = new Map();   // identifiant → titre de la série de la liste
 
   let frontiere = [...idsDepart];
   let profondeur = 0;
@@ -3263,12 +3264,31 @@ async function chaineSuites(idsDepart, avancement) {
 
         (m.relations?.edges || []).forEach((e) => {
           const n = e.node;
-          if (e.relationType !== "SEQUEL" || n?.type !== "ANIME") return;
+          if (n?.type !== "ANIME") return;
+
+          /* On suit les suites, évidemment. Mais une chaîne passe parfois par
+             un OAV ou un film rangé en « histoire parallèle », la vraie saison
+             suivante partant de lui : S1 → (side story) OAV → (suite) S2.
+             Sans ce détour, S2 resterait introuvable.
+
+             Ce détour ne vaut que vers une annexe : une histoire parallèle qui
+             est elle-même une série entière est un spin-off, pas une suite, et
+             l'ouvrir ferait entrer des franchises complètes. */
+          const estSuite  = e.relationType === "SEQUEL";
+          const estDetour = e.relationType === "SIDE_STORY"
+            && ["OVA", "SPECIAL", "MOVIE", "TV_SHORT"].includes(n.format);
+          if (!estSuite && !estDetour) return;
+
           const id = String(n.id);
           if (vus.has(id)) return;
           vus.add(id);
           suivante.push(id);
           parent.set(id, titreDe(m));
+          // L'origine est la série de la liste d'où part la chaîne : c'est
+          // elle qui parle à la personne, pas le maillon intermédiaire.
+          origine.set(id, depart.has(String(m.id))
+            ? titreDe(m)
+            : origine.get(String(m.id)) || titreDe(m));
         });
       });
 
@@ -3293,7 +3313,10 @@ async function chaineSuites(idsDepart, avancement) {
     .filter((x) => !listeCache.some((s) => s.id === x.id))
     .map((x) => ({
       ...x,
-      depuis: parent.get(x.id) || "",
+      depuis: origine.get(x.id) || parent.get(x.id) || "",
+      // Le maillon direct n'est montré que s'il diffère de l'origine, pour
+      // qu'une suite de suite reste situable.
+      via: parent.get(x.id) !== origine.get(x.id) ? parent.get(x.id) : "",
       // Une saison encore en diffusion n'est pas terminée, quoi qu'on ait vu
       // des précédentes.
       statut: x.statutDiff === "RELEASING" ? "en_cours" : "termine",
@@ -3394,6 +3417,7 @@ function peindreSaisons() {
     const source = document.createElement("p");
     source.className = "import-source";
     source.textContent = `Suite de ${x.depuis}`
+      + (x.via ? ` (via ${x.via})` : "")
       + (x.annee ? ` · ${x.annee}` : "")
       + (x.episodes ? ` · ${compte(x.episodes, "épisode")}` : "")
       + (x.format ? ` · ${FORMATS[x.format] || x.format}` : "");
