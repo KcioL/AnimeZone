@@ -311,6 +311,32 @@
     </div>
   </div>
 
+  <!-- ══ Saisons manquantes ══ -->
+  <div id="saisons-screen" class="import-screen" hidden role="dialog" aria-modal="true" aria-labelledby="saisons-titre">
+    <div class="import-box">
+      <button type="button" id="saisons-fermer" class="auth-fermer" aria-label="Fermer">×</button>
+      <p class="auth-titre" id="saisons-titre">Autres saisons</p>
+
+      <div id="saisons-analyse" hidden>
+        <p class="auth-intro" id="saisons-etat">Recherche des autres saisons…</p>
+        <div class="progress"><span style="width:100%"></span></div>
+      </div>
+
+      <div id="saisons-resultats" hidden>
+        <p class="auth-intro" id="saisons-intro"></p>
+        <p class="section-note" id="saisons-bilan"></p>
+        <div class="import-barre-outils">
+          <button type="button" id="saisons-tout" class="btn-link">Tout décocher</button>
+        </div>
+        <div id="saisons-lignes" class="import-lignes"></div>
+        <div class="import-pied">
+          <button type="button" id="saisons-annuler" class="btn-link">Annuler</button>
+          <button type="button" id="saisons-valider" class="btn-primary">Ajouter à ma liste</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ══ Application ══ -->
   <div id="app-screen" hidden>
     <header class="topbar">
@@ -478,6 +504,7 @@
 
         <div id="liste-contenu">
         <div class="liste-outils">
+          <button type="button" id="completer-saisons" class="btn-ghost">Compléter les saisons</button>
           <button type="button" id="ouvrir-serie" class="btn-ghost">Ajouter une série</button>
           <button type="button" id="ouvrir-import" class="btn-ghost">Importer une liste</button>
         </div>

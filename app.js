@@ -648,49 +648,117 @@ async function chargerAVenir() {
 let calendrierCharge = false;
 let calendrierOccupe = false;
 
-/* Une requête par série serait interminable avec trois cents titres. On ne
-   demande que les séries susceptibles d'être en cours : celles marquées « en
-   cours » ou « à voir » dans la liste. Une série terminée il y a dix ans n'a
-   pas de prochain épisode, l'interroger ne ferait que ralentir. */
-function seriesInterrogeables() {
-  return listeCache.filter((s) =>
-    !estLocale(s.id) && (s.statut === "en_cours" || s.statut === "a_voir"));
+/* Chez AniList, une saison 2 n'est pas la suite de la fiche de la saison 1 :
+   c'est une fiche distincte, avec son propre identifiant. Interroger une série
+   terminée ne donnera donc jamais la date de sa prochaine saison — sa fiche
+   restera « terminée » pour toujours. Il faut suivre le lien SEQUEL qu'AniList
+   pose entre les deux.
+
+   On interroge donc toute la liste, et pas seulement ce qui est en cours : une
+   série vue il y a trois ans peut très bien avoir une suite annoncée. */
+const seriesInterrogeables = () => listeCache.filter((s) => !estLocale(s.id));
+
+const titreDe = (m) => m.title?.english || m.title?.romaji || "Sans titre";
+
+/* Une date de début peut être partielle : AniList annonce parfois « 2027 »
+   sans mois ni jour. On ne prétend pas en savoir plus qu'eux. */
+function dateAnnoncee(d) {
+  if (!d?.year) return null;
+  if (!d.month) return { texte: String(d.year), precis: false, ts: null };
+  const ts = Date.UTC(d.year, d.month - 1, d.day || 1) / 1000;
+  const date = new Date(ts * 1000);
+  return {
+    texte: d.day
+      ? date.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })
+      : date.toLocaleDateString("fr-FR", { month: "long", year: "numeric" }),
+    precis: !!d.day,
+    ts
+  };
 }
 
-async function diffusionsEnCours(series) {
-  const trouvees = [];
+async function diffusionsEnCours(series, avancement) {
+  const episodes = [];
+  const suites = new Map();      // par identifiant : une suite peut être liée
+                                 // à plusieurs fiches de la même franchise
+  const PAQUET = 25;             // les relations alourdissent la réponse
 
-  for (let i = 0; i < series.length; i += 50) {
-    const paquet = series.slice(i, i + 50);
+  for (let i = 0; i < series.length; i += PAQUET) {
+    const paquet = series.slice(i, i + PAQUET);
     const d = await anilist(
       `query ($ids: [Int]) {
-         Page(perPage: 50) {
+         Page(perPage: ${PAQUET}) {
            media(id_in: $ids, type: ANIME) {
              id
              title { romaji english }
              coverImage { large }
              episodes
-             status
              nextAiringEpisode { episode airingAt timeUntilAiring }
+             relations {
+               edges {
+                 relationType
+                 node {
+                   id type format status
+                   title { romaji english }
+                   coverImage { large }
+                   episodes
+                   startDate { year month day }
+                   nextAiringEpisode { episode airingAt timeUntilAiring }
+                 }
+               }
+             }
            }
          } }`,
       { ids: paquet.map((s) => Number(s.id)).filter(Boolean) });
 
     (d.Page?.media || []).forEach((m) => {
-      if (!m.nextAiringEpisode) return;
-      trouvees.push({
-        id: String(m.id),
-        title: m.title?.english || m.title?.romaji || "Sans titre",
-        cover: m.coverImage?.large || "",
-        total: m.episodes || 0,
-        ...m.nextAiringEpisode
+      if (m.nextAiringEpisode) {
+        episodes.push({
+          id: String(m.id),
+          title: titreDe(m),
+          cover: m.coverImage?.large || "",
+          total: m.episodes || 0,
+          ...m.nextAiringEpisode
+        });
+      }
+
+      (m.relations?.edges || []).forEach((e) => {
+        const n = e.node;
+        if (e.relationType !== "SEQUEL" || n?.type !== "ANIME") return;
+
+        const id = String(n.id);
+        // Une suite déjà suivie n'est pas une nouvelle : elle figure déjà
+        // plus haut, avec son propre prochain épisode.
+        if (listeCache.some((s) => s.id === id) || suites.has(id)) return;
+
+        const enCours = !!n.nextAiringEpisode;
+        const annonce = dateAnnoncee(n.startDate);
+        if (!enCours && !(n.status === "NOT_YET_RELEASED" && annonce)) return;
+
+        suites.set(id, {
+          id,
+          title: titreDe(n),
+          cover: n.coverImage?.large || "",
+          total: n.episodes || 0,
+          format: n.format || "",
+          depuis: titreDe(m),
+          enCours,
+          annonce,
+          ...(n.nextAiringEpisode || {})
+        });
       });
     });
 
-    if (i + 50 < series.length) await pause(1200);
+    avancement?.(Math.min(i + PAQUET, series.length), series.length);
+    if (i + PAQUET < series.length) await pause(1200);
   }
 
-  return trouvees.sort((a, b) => a.airingAt - b.airingAt);
+  return {
+    episodes: episodes.sort((a, b) => a.airingAt - b.airingAt),
+    /* Les suites en diffusion d'abord, puis les annoncées par date, et les
+       « courant 2027 » en dernier : on classe du plus certain au plus vague. */
+    suites: [...suites.values()].sort((a, b) =>
+      (a.airingAt || a.annonce?.ts || Infinity) - (b.airingAt || b.annonce?.ts || Infinity))
+  };
 }
 
 /* « Aujourd'hui » et « Demain » valent mieux qu'une date pour les deux jours
@@ -711,16 +779,59 @@ function libelleJour(date) {
 const heureDe = (ts) => new Date(ts * 1000)
   .toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
 
-function afficherCalendrier(episodes, interrogees) {
+function ligneEpisode(e, meta, retard = "") {
+  const ligne = document.createElement("button");
+  ligne.type = "button";
+  ligne.className = "episode-ligne";
+  ligne.innerHTML = `
+    <span class="episode-heure">${e.heure}</span>
+    ${jaquette(e.cover, e.title)}
+    <span class="episode-infos">
+      <span class="episode-titre">${escapeHtml(e.title)}</span>
+      <span class="episode-meta">${meta}</span>
+      ${retard}
+    </span>`;
+  ligne.__suivi = listeCache.find((s) => s.id === e.id) || { id: e.id };
+  return ligne;
+}
+
+/* Les suites forment leur propre section : ce ne sont pas des épisodes de
+   séries suivies mais des séries que la liste ne contient pas encore. */
+function afficherSuites(suites) {
+  const zone = $("calendrier");
+  if (!suites.length) return;
+
+  const titre = document.createElement("h3");
+  titre.className = "calendrier-jour calendrier-suites";
+  titre.textContent = "Nouvelles saisons de séries que tu as vues";
+  zone.appendChild(titre);
+
+  suites.forEach((s) => {
+    const quand = s.enCours
+      ? `Épisode ${s.episode} ${compteARebours(s.timeUntilAiring)}`
+      : s.annonce.precis
+        ? `Premier épisode le ${s.annonce.texte}`
+        : `Annoncée pour ${s.annonce.texte}`;
+
+    const ligne = ligneEpisode(
+      { ...s, heure: s.enCours ? heureDe(s.airingAt) : "·" },
+      `${quand} · suite de ${escapeHtml(s.depuis)}`,
+      `<span class="episode-nouveau">${s.enCours ? "En diffusion" : "Annoncée"}</span>`
+    );
+    zone.appendChild(ligne);
+  });
+}
+
+function afficherCalendrier(episodes, suites, interrogees) {
   const zone = $("calendrier");
   zone.innerHTML = "";
 
-  if (!episodes.length) {
+  if (!episodes.length && !suites.length) {
     zone.innerHTML = interrogees
-      ? `<p class="empty-state">Aucune de tes séries en cours n'a d'épisode programmé.
-         Elles sont peut-être toutes terminées, ou en pause entre deux saisons.</p>`
-      : `<p class="empty-state">Aucune série en cours dans ta liste.
-         Marque une série « En cours » pour la voir apparaître ici.</p>`;
+      ? `<p class="empty-state">Rien de programmé pour l'instant : aucune série de ta
+         liste n'est en cours de diffusion, et aucune suite n'est annoncée.</p>`
+      : `<p class="empty-state">Ta liste est vide, ou ne contient que des séries
+         ajoutées à la main — celles-ci n'ont pas de date de diffusion.</p>`;
     return;
   }
 
@@ -738,29 +849,19 @@ function afficherCalendrier(episodes, interrogees) {
       zone.appendChild(titre);
     }
 
-    const ligne = document.createElement("button");
-    ligne.type = "button";
-    ligne.className = "episode-ligne";
-
     const suivi = listeCache.find((s) => s.id === e.id);
-    const retard = suivi && suivi.vus < e.episode - 1
-      ? `${e.episode - 1 - suivi.vus} épisode${e.episode - 1 - suivi.vus > 1 ? "s" : ""} de retard`
-      : "";
+    const manques = suivi ? e.episode - 1 - suivi.vus : 0;
 
-    ligne.innerHTML = `
-      <span class="episode-heure">${heureDe(e.airingAt)}</span>
-      ${jaquette(e.cover, e.title)}
-      <span class="episode-infos">
-        <span class="episode-titre">${escapeHtml(e.title)}</span>
-        <span class="episode-meta">
-          Épisode ${e.episode}${e.total ? ` sur ${e.total}` : ""} · ${compteARebours(e.timeUntilAiring)}
-        </span>
-        ${retard ? `<span class="episode-retard">${retard}</span>` : ""}
-      </span>`;
-
-    ligne.__suivi = suivi || { id: e.id };
-    zone.appendChild(ligne);
+    zone.appendChild(ligneEpisode(
+      { ...e, heure: heureDe(e.airingAt) },
+      `Épisode ${e.episode}${e.total ? ` sur ${e.total}` : ""} · ${compteARebours(e.timeUntilAiring)}`,
+      manques > 0
+        ? `<span class="episode-retard">${compte(manques, "épisode")} de retard</span>`
+        : ""
+    ));
   });
+
+  afficherSuites(suites);
 }
 
 async function chargerCalendrier(force = false) {
@@ -778,14 +879,24 @@ async function chargerCalendrier(force = false) {
   $("calendrier").innerHTML = `<p class="loading">Chargement…</p>`;
 
   try {
-    const episodes = await diffusionsEnCours(series);
+    const { episodes, suites } = await diffusionsEnCours(series, (fait, total) => {
+      $("calendrier-note").textContent =
+        `Recherche des dates… ${fait} séries sur ${total}.`;
+    });
 
-    $("calendrier-note").textContent = episodes.length
-      ? `${episodes.length} épisode${episodes.length > 1 ? "s" : ""} programmé${episodes.length > 1 ? "s" : ""}, `
-        + `sur les ${series.length} séries en cours ou à voir de ta liste.`
-      : `Rien de programmé parmi tes ${series.length} séries en cours ou à voir.`;
+    const bouts = [];
+    if (episodes.length) bouts.push(`${compte(episodes.length, "épisode")} programmé${episodes.length > 1 ? "s" : ""}`);
+    // « nouvelle saisons » : l'adjectif s'accorde aussi, compte() ne sait
+    // pluraliser qu'un mot.
+    if (suites.length) bouts.push(suites.length > 1
+      ? `${suites.length} nouvelles saisons`
+      : "1 nouvelle saison");
 
-    afficherCalendrier(episodes, series.length);
+    $("calendrier-note").textContent = bouts.length
+      ? `${bouts.join(" et ")}, d'après les ${series.length} séries de ta liste.`
+      : `Rien de programmé parmi les ${series.length} séries de ta liste.`;
+
+    afficherCalendrier(episodes, suites, series.length);
     $("calendrier-relancer").hidden = false;
   } catch (err) {
     console.error("Calendrier :", err);
@@ -3083,6 +3194,287 @@ $("import-valider").addEventListener("click", async () => {
   }
 });
 
+/* ══════════════════ Saisons manquantes ══════════════════
+
+   Une série en plusieurs saisons occupe autant de fiches chez AniList qu'elle
+   a de saisons. Chercher « My Hero Academia » et l'ajouter n'ajoute donc
+   qu'une saison sur sept, alors qu'on les a toutes vues.
+
+   On remonte la chaîne des suites : saison 1 → saison 2 → saison 3, de proche
+   en proche, car AniList ne donne que les liens directs. Deux à quatre allers
+   suffisent presque toujours à épuiser une franchise.
+
+   Rien n'est ajouté sans vérification. Marquer la saison 1 de Naruto comme
+   terminée ne veut pas dire avoir vu Shippuden : un ajout silencieux
+   gonflerait la liste, les compteurs et les succès de séries jamais
+   regardées. La fenêtre propose, coche par défaut, et laisse décocher.
+   ════════════════════════════════════════════════════════ */
+
+const CHAMPS_SUITE = `
+  id
+  type
+  format
+  status
+  episodes
+  title { romaji english }
+  coverImage { large }
+  startDate { year }
+  relations { edges { relationType node { id type } } }
+`;
+
+/* Parcours en largeur : on part des séries connues, on récupère leurs suites,
+   puis les suites de ces suites, jusqu'à épuisement.
+
+   Chaque réponse porte à la fois les détails d'une fiche et ses relations :
+   un seul passage par niveau suffit donc, le tour suivant servant à la fois à
+   décrire les suites trouvées et à chercher les leurs. La profondeur est
+   bornée pour qu'une boucle dans les données d'AniList ne tourne pas sans
+   fin. */
+async function chaineSuites(idsDepart, avancement) {
+  const depart = new Set(idsDepart.map(String));
+  const vus = new Set(depart);
+  const details = new Map();
+  const parent  = new Map();   // identifiant → titre de la série qui précède
+
+  let frontiere = [...idsDepart];
+  let profondeur = 0;
+
+  while (frontiere.length && profondeur < 8) {
+    const suivante = [];
+
+    for (let i = 0; i < frontiere.length; i += 25) {
+      const paquet = frontiere.slice(i, i + 25);
+      const d = await anilist(
+        `query ($ids: [Int]) {
+           Page(perPage: 25) { media(id_in: $ids, type: ANIME) { ${CHAMPS_SUITE} } }
+         }`,
+        { ids: paquet.map(Number).filter(Boolean) });
+
+      (d.Page?.media || []).forEach((m) => {
+        details.set(String(m.id), {
+          id: String(m.id),
+          title: titreDe(m),
+          cover: m.coverImage?.large || "",
+          episodes: m.episodes || 0,
+          format: m.format || "",
+          statutDiff: m.status || "",
+          annee: m.startDate?.year || null
+        });
+
+        (m.relations?.edges || []).forEach((e) => {
+          const n = e.node;
+          if (e.relationType !== "SEQUEL" || n?.type !== "ANIME") return;
+          const id = String(n.id);
+          if (vus.has(id)) return;
+          vus.add(id);
+          suivante.push(id);
+          parent.set(id, titreDe(m));
+        });
+      });
+
+      avancement?.(details.size, vus.size);
+      if (i + 25 < frontiere.length) await pause(1200);
+    }
+
+    frontiere = suivante;
+    profondeur++;
+    if (frontiere.length) await pause(1200);
+  }
+
+  /* Ne restent que les saisons sorties ou en cours : une saison annoncée pour
+     2028 n'a pas sa place dans une liste de séries vues, et le calendrier
+     l'annonce déjà de son côté. */
+  return [...details.values()]
+    .filter((x) => !depart.has(x.id))
+    .filter((x) => x.statutDiff === "FINISHED" || x.statutDiff === "RELEASING")
+    .filter((x) => !listeCache.some((s) => s.id === x.id))
+    .map((x) => ({
+      ...x,
+      depuis: parent.get(x.id) || "",
+      // Une saison encore en diffusion n'est pas terminée, quoi qu'on ait vu
+      // des précédentes.
+      statut: x.statutDiff === "RELEASING" ? "en_cours" : "termine",
+      garder: true
+    }));
+}
+
+/* ── Fenêtre de vérification ── */
+
+let saisonsTrouvees = [];
+
+function ouvrirSaisons(liste, intro) {
+  saisonsTrouvees = liste;
+  $("saisons-screen").hidden = false;
+  $("saisons-intro").textContent = intro;
+  etapeSaisons("resultats");
+  peindreSaisons();
+}
+
+const fermerSaisons = () => { $("saisons-screen").hidden = true; };
+
+function etapeSaisons(nom) {
+  $("saisons-analyse").hidden   = nom !== "analyse";
+  $("saisons-resultats").hidden = nom !== "resultats";
+}
+
+function peindreSaisons() {
+  const zone = $("saisons-lignes");
+  zone.innerHTML = "";
+
+  saisonsTrouvees.forEach((x) => {
+    const ligne = document.createElement("div");
+    ligne.className = "import-ligne";
+
+    const coche = document.createElement("input");
+    coche.type = "checkbox";
+    coche.checked = x.garder;
+    coche.setAttribute("aria-label", `Ajouter ${x.title}`);
+    coche.addEventListener("change", () => { x.garder = coche.checked; bilanSaisons(); });
+
+    const vignette = document.createElement("img");
+    vignette.className = "import-vignette";
+    vignette.alt = ""; vignette.loading = "lazy";
+    vignette.referrerPolicy = "no-referrer";
+    vignette.src = x.cover;
+
+    const infos = document.createElement("div");
+    infos.className = "import-infos";
+    const titre = document.createElement("p");
+    titre.className = "import-titre";
+    titre.textContent = x.title;
+    infos.appendChild(titre);
+
+    const source = document.createElement("p");
+    source.className = "import-source";
+    source.textContent = `Suite de ${x.depuis}`
+      + (x.annee ? ` · ${x.annee}` : "")
+      + (x.episodes ? ` · ${compte(x.episodes, "épisode")}` : "");
+
+    const outils = document.createElement("div");
+    outils.className = "import-outils";
+
+    const choix = document.createElement("select");
+    choix.className = "import-alt";
+    [["termine", "Déjà vue"], ["en_cours", "En cours"], ["a_voir", "À voir"]]
+      .forEach(([v, libelle]) => {
+        const opt = document.createElement("option");
+        opt.value = v; opt.textContent = libelle;
+        opt.selected = v === x.statut;
+        choix.appendChild(opt);
+      });
+    choix.addEventListener("change", () => { x.statut = choix.value; });
+    outils.appendChild(choix);
+
+    if (x.statutDiff === "RELEASING") {
+      const note = document.createElement("span");
+      note.className = "episode-nouveau";
+      note.textContent = "En diffusion";
+      outils.appendChild(note);
+    }
+
+    ligne.append(coche, vignette, infos, source, outils);
+    zone.appendChild(ligne);
+  });
+
+  bilanSaisons();
+}
+
+function bilanSaisons() {
+  const n = saisonsTrouvees.filter((x) => x.garder).length;
+  $("saisons-bilan").textContent = n
+    ? `${compte(n, "saison")} à ajouter sur ${saisonsTrouvees.length} trouvée${saisonsTrouvees.length > 1 ? "s" : ""}.`
+    : "Aucune saison cochée.";
+  $("saisons-valider").disabled = n === 0;
+}
+
+$("saisons-fermer").addEventListener("click", fermerSaisons);
+$("saisons-annuler").addEventListener("click", fermerSaisons);
+$("saisons-screen").addEventListener("click", (e) => {
+  if (e.target === $("saisons-screen")) fermerSaisons();
+});
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("saisons-screen").hidden) fermerSaisons();
+});
+
+$("saisons-tout").addEventListener("click", () => {
+  const cocher = saisonsTrouvees.filter((x) => x.garder).length === 0;
+  saisonsTrouvees.forEach((x) => { x.garder = cocher; });
+  peindreSaisons();
+});
+
+$("saisons-valider").addEventListener("click", async () => {
+  if (!currentUser) return;
+  const retenues = saisonsTrouvees.filter((x) => x.garder);
+  if (!retenues.length) return;
+
+  $("saisons-valider").disabled = true;
+  $("saisons-valider").textContent = "Ajout…";
+
+  try {
+    const instant = Date.now();
+    for (let i = 0; i < retenues.length; i += 400) {
+      const lot = writeBatch(db);
+      retenues.slice(i, i + 400).forEach((x, j) => {
+        lot.set(doc(db, "users", currentUser.uid, "animes", x.id), {
+          id: x.id,
+          title: x.title.slice(0, 300),
+          cover: (x.cover || "").slice(0, 500),
+          episodes: x.episodes,
+          vus: x.statut === "termine" ? x.episodes : 0,
+          statut: x.statut,
+          addedAt: instant + i + j,
+          genres: [], format: (x.format || "").slice(0, 20)
+        });
+      });
+      await lot.commit();
+    }
+    fermerSaisons();
+    toast(`${compte(retenues.length, "saison")} ajoutée${retenues.length > 1 ? "s" : ""} à ta liste.`);
+  } catch (err) {
+    console.error("Saisons :", err.code, err.message);
+    toast("L'ajout a échoué. Réessaie dans un instant.");
+  } finally {
+    $("saisons-valider").disabled = false;
+    $("saisons-valider").textContent = "Ajouter à ma liste";
+  }
+});
+
+/* ── Déclencheurs ── */
+
+async function chercherSaisons(ids, intro, vide) {
+  if (!currentUser) return ouvrirConnexion("Crée un compte pour tenir ta liste.", "signup");
+
+  $("saisons-screen").hidden = false;
+  $("saisons-intro").textContent = "";
+  etapeSaisons("analyse");
+  $("saisons-etat").textContent = "Recherche des autres saisons…";
+
+  try {
+    const liste = await chaineSuites(ids, (faits, total) => {
+      $("saisons-etat").textContent =
+        `Recherche des autres saisons… ${faits} fiches sur ${total}.`;
+    });
+
+    if (!liste.length) {
+      fermerSaisons();
+      return toast(vide);
+    }
+    ouvrirSaisons(liste, intro);
+  } catch (err) {
+    console.error("Saisons :", err);
+    fermerSaisons();
+    toast(`Recherche impossible : ${err.message}`);
+  }
+}
+
+$("completer-saisons").addEventListener("click", () => {
+  const ids = listeCache.filter((s) => !estLocale(s.id)).map((s) => s.id);
+  if (!ids.length) return toast("Ta liste ne contient aucune série d'AniList.");
+  chercherSaisons(ids,
+    "Ces saisons prolongent des séries de ta liste sans y figurer. Décoche ce que tu n'as pas vu.",
+    "Ta liste contient déjà toutes les saisons connues d'AniList.");
+});
+
 /* ══════════════════ Fiche ══════════════════ */
 
 function ouvrirFiche(a) {
@@ -3232,6 +3624,14 @@ document.querySelectorAll(".statut").forEach((btn) => {
 
     if (statut === "termine" && !s.episodes) {
       toast("Série terminée. Renseigne son nombre d'épisodes pour compléter ta progression.");
+    }
+
+    /* Une série terminée a souvent des suites : on va voir, et on propose.
+       Sans attendre, pour que le statut s'enregistre immédiatement. */
+    if (statut === "termine" && !estLocale(s.id)) {
+      chercherSaisons([s.id],
+        `D'autres saisons de « ${s.title} » existent. Coche celles que tu as vues.`,
+        "Aucune autre saison connue pour cette série.");
     }
   });
 });
