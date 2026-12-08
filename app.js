@@ -676,8 +676,54 @@ function dateAnnoncee(d) {
   };
 }
 
-async function diffusionsEnCours(series, avancement) {
+/* La recherche est coupée en deux, parce que les deux moitiés n'ont pas le
+   même coût ni la même urgence.
+
+   Les prochains épisodes ne concernent que les séries en cours ou à voir : une
+   vingtaine de fiches, une seule requête, une seconde. C'est ce qu'on vient
+   voir, et ça s'affiche tout de suite.
+
+   Les nouvelles saisons, elles, demandent de parcourir toute la liste avec les
+   relations de chaque fiche — trois cents titres, une quinzaine de requêtes.
+   Ça arrive ensuite, sans faire attendre le reste. */
+
+const CHAMPS_EPISODE = `
+  id
+  title { romaji english }
+  coverImage { large }
+  episodes
+  nextAiringEpisode { episode airingAt timeUntilAiring }
+`;
+
+async function prochainsEpisodes(series) {
   const episodes = [];
+
+  for (let i = 0; i < series.length; i += 50) {
+    const paquet = series.slice(i, i + 50);
+    const d = await anilist(
+      `query ($ids: [Int]) {
+         Page(perPage: 50) { media(id_in: $ids, type: ANIME) { ${CHAMPS_EPISODE} } }
+       }`,
+      { ids: paquet.map((x) => Number(x.id)).filter(Boolean) });
+
+    (d.Page?.media || []).forEach((m) => {
+      if (!m.nextAiringEpisode) return;
+      episodes.push({
+        id: String(m.id),
+        title: titreDe(m),
+        cover: m.coverImage?.large || "",
+        total: m.episodes || 0,
+        ...m.nextAiringEpisode
+      });
+    });
+
+    if (i + 50 < series.length) await pause(900);
+  }
+
+  return episodes.sort((a, b) => a.airingAt - b.airingAt);
+}
+
+async function nouvellesSuites(series, dejaListees, avancement) {
   const suites = new Map();      // par identifiant : une suite peut être liée
                                  // à plusieurs fiches de la même franchise
   const PAQUET = 25;             // les relations alourdissent la réponse
@@ -690,9 +736,6 @@ async function diffusionsEnCours(series, avancement) {
            media(id_in: $ids, type: ANIME) {
              id
              title { romaji english }
-             coverImage { large }
-             episodes
-             nextAiringEpisode { episode airingAt timeUntilAiring }
              relations {
                edges {
                  relationType
@@ -708,19 +751,9 @@ async function diffusionsEnCours(series, avancement) {
              }
            }
          } }`,
-      { ids: paquet.map((s) => Number(s.id)).filter(Boolean) });
+      { ids: paquet.map((x) => Number(x.id)).filter(Boolean) });
 
     (d.Page?.media || []).forEach((m) => {
-      if (m.nextAiringEpisode) {
-        episodes.push({
-          id: String(m.id),
-          title: titreDe(m),
-          cover: m.coverImage?.large || "",
-          total: m.episodes || 0,
-          ...m.nextAiringEpisode
-        });
-      }
-
       (m.relations?.edges || []).forEach((e) => {
         const n = e.node;
         if (e.relationType !== "SEQUEL" || n?.type !== "ANIME") return;
@@ -728,7 +761,7 @@ async function diffusionsEnCours(series, avancement) {
         const id = String(n.id);
         // Une suite déjà suivie n'est pas une nouvelle : elle figure déjà
         // plus haut, avec son propre prochain épisode.
-        if (listeCache.some((s) => s.id === id) || suites.has(id)) return;
+        if (dejaListees.has(id) || suites.has(id)) return;
 
         const enCours = !!n.nextAiringEpisode;
         const annonce = dateAnnoncee(n.startDate);
@@ -749,17 +782,47 @@ async function diffusionsEnCours(series, avancement) {
     });
 
     avancement?.(Math.min(i + PAQUET, series.length), series.length);
-    if (i + PAQUET < series.length) await pause(1200);
+    if (i + PAQUET < series.length) await pause(900);
   }
 
-  return {
-    episodes: episodes.sort((a, b) => a.airingAt - b.airingAt),
-    /* Les suites en diffusion d'abord, puis les annoncées par date, et les
-       « courant 2027 » en dernier : on classe du plus certain au plus vague. */
-    suites: [...suites.values()].sort((a, b) =>
-      (a.airingAt || a.annonce?.ts || Infinity) - (b.airingAt || b.annonce?.ts || Infinity))
-  };
+  /* Les suites en diffusion d'abord, puis les annoncées par date, et les
+     « courant 2027 » en dernier : on classe du plus certain au plus vague. */
+  return [...suites.values()].sort((a, b) =>
+    (a.airingAt || a.annonce?.ts || Infinity) - (b.airingAt || b.annonce?.ts || Infinity));
 }
+
+/* ── Mémoire locale ──
+
+   Les dates ne bougent guère d'une heure à l'autre : garder le dernier
+   résultat permet de rouvrir l'onglet instantanément, puis de rafraîchir en
+   arrière-plan si la copie date. Le compte à rebours, lui, est recalculé à
+   chaque affichage — c'est la seule valeur qui se périme en permanence. */
+const CLE_CALENDRIER = "animezone-calendrier";
+const FRAICHEUR = 3600 * 1000;   // une heure
+
+function lireCalendrier() {
+  if (!currentUser) return null;
+  try {
+    const brut = localStorage.getItem(CLE_CALENDRIER + "-" + currentUser.uid);
+    if (!brut) return null;
+    const data = JSON.parse(brut);
+    return data?.episodes ? data : null;
+  } catch { return null; }
+}
+
+function ecrireCalendrier(episodes, suites, series) {
+  if (!currentUser) return;
+  try {
+    localStorage.setItem(CLE_CALENDRIER + "-" + currentUser.uid,
+      JSON.stringify({ at: Date.now(), episodes, suites, series }));
+  } catch { /* navigation privée, quota : le calendrier marche sans */ }
+}
+
+// Un compte à rebours enregistré il y a deux heures est faux de deux heures.
+const rafraichirDelais = (liste) => (liste || []).map((x) => ({
+  ...x,
+  timeUntilAiring: x.airingAt ? Math.max(0, x.airingAt - Math.floor(Date.now() / 1000)) : 0
+}));
 
 /* « Aujourd'hui » et « Demain » valent mieux qu'une date pour les deux jours
    qui comptent ; au-delà, le jour de la semaine situe mieux qu'un compte. */
@@ -864,50 +927,105 @@ function afficherCalendrier(episodes, suites, interrogees) {
   afficherSuites(suites);
 }
 
+/* L'affichage se fait en trois temps, du plus rapide au plus lent : la copie
+   enregistrée d'abord, puis les épisodes fraîchement relus, puis les suites.
+   Chacun remplace le précédent quand il arrive. */
 async function chargerCalendrier(force = false) {
   $("calendrier-invite").hidden  = !!currentUser;
   $("calendrier-contenu").hidden = !currentUser;
   if (!currentUser || calendrierOccupe) return;
-  if (calendrierCharge && !force) return;
+
+  const memoire = lireCalendrier();
+  const fraiche = memoire && Date.now() - memoire.at < FRAICHEUR;
+
+  // Une copie récente suffit : on l'affiche et on s'arrête là.
+  if (memoire) {
+    const episodes = rafraichirDelais(memoire.episodes);
+    const suites = rafraichirDelais(memoire.suites);
+    noteCalendrier(episodes, suites, memoire.series || 0, memoire.at);
+    afficherCalendrier(episodes, suites, memoire.series || 1);
+    $("calendrier-relancer").hidden = false;
+    if (fraiche && !force) { calendrierCharge = true; return; }
+  }
 
   const series = seriesInterrogeables();
+  const enCours = series.filter((x) => x.statut === "en_cours" || x.statut === "a_voir");
+  const dejaListees = new Set(listeCache.map((x) => x.id));
+
   calendrierOccupe = true;
   calendrierCharge = true;
-
   $("calendrier-relancer").hidden = true;
-  $("calendrier-note").textContent = "Recherche des dates de diffusion…";
-  $("calendrier").innerHTML = `<p class="loading">Chargement…</p>`;
+
+  if (!memoire) {
+    $("calendrier-note").textContent = "Recherche des dates de diffusion…";
+    $("calendrier").innerHTML = `<p class="loading">Chargement…</p>`;
+  }
 
   try {
-    const { episodes, suites } = await diffusionsEnCours(series, (fait, total) => {
+    // Temps 1 : les épisodes, sur les seules séries susceptibles d'en avoir.
+    const episodes = await prochainsEpisodes(enCours);
+    afficherCalendrier(episodes, memoire ? rafraichirDelais(memoire.suites) : [], series.length);
+    $("calendrier-note").textContent =
+      `${compte(episodes.length, "épisode")} programmé${episodes.length > 1 ? "s" : ""}. `
+      + `Recherche des nouvelles saisons…`;
+
+    // Temps 2 : les suites, sur toute la liste.
+    const suites = await nouvellesSuites(series, dejaListees, (fait, total) => {
       $("calendrier-note").textContent =
-        `Recherche des dates… ${fait} séries sur ${total}.`;
+        `${compte(episodes.length, "épisode")} programmé${episodes.length > 1 ? "s" : ""}. `
+        + `Recherche des nouvelles saisons… ${fait} sur ${total}.`;
     });
 
-    const bouts = [];
-    if (episodes.length) bouts.push(`${compte(episodes.length, "épisode")} programmé${episodes.length > 1 ? "s" : ""}`);
-    // « nouvelle saisons » : l'adjectif s'accorde aussi, compte() ne sait
-    // pluraliser qu'un mot.
-    if (suites.length) bouts.push(suites.length > 1
-      ? `${suites.length} nouvelles saisons`
-      : "1 nouvelle saison");
-
-    $("calendrier-note").textContent = bouts.length
-      ? `${bouts.join(" et ")}, d'après les ${series.length} séries de ta liste.`
-      : `Rien de programmé parmi les ${series.length} séries de ta liste.`;
-
+    noteCalendrier(episodes, suites, series.length, Date.now());
     afficherCalendrier(episodes, suites, series.length);
+    ecrireCalendrier(episodes, suites, series.length);
     $("calendrier-relancer").hidden = false;
   } catch (err) {
     console.error("Calendrier :", err);
     calendrierCharge = false;
-    $("calendrier-note").textContent = "";
-    $("calendrier").innerHTML =
-      `<p class="empty-state">Dates indisponibles pour le moment (${escapeHtml(err.message)}).</p>`;
+    if (!memoire) {
+      $("calendrier-note").textContent = "";
+      $("calendrier").innerHTML =
+        `<p class="empty-state">Dates indisponibles pour le moment (${escapeHtml(err.message)}).</p>`;
+    }
     $("calendrier-relancer").hidden = false;
   } finally {
     calendrierOccupe = false;
   }
+}
+
+function noteCalendrier(episodes, suites, total, quand) {
+  const bouts = [];
+  if (episodes.length) bouts.push(`${compte(episodes.length, "épisode")} programmé${episodes.length > 1 ? "s" : ""}`);
+  // « nouvelle saisons » : l'adjectif s'accorde aussi, compte() ne sait
+  // pluraliser qu'un mot.
+  if (suites.length) bouts.push(suites.length > 1
+    ? `${suites.length} nouvelles saisons`
+    : "1 nouvelle saison");
+
+  const age = Date.now() - quand;
+  const ancien = age > 120000
+    ? ` · relevé ${compteARebours(Math.floor(age / 1000)).replace("dans", "il y a")}`
+    : "";
+
+  $("calendrier-note").textContent = (bouts.length
+    ? `${bouts.join(" et ")}, d'après les ${total} séries de ta liste.`
+    : `Rien de programmé parmi les ${total} séries de ta liste.`) + ancien;
+}
+
+/* Le calendrier se prépare dès que la liste est connue, sans attendre qu'on
+   ouvre l'onglet : quand on y arrive, c'est déjà prêt. Un délai laisse
+   d'abord le reste de l'application s'afficher. */
+let prechargementLance = false;
+
+function precharger() {
+  if (prechargementLance || !currentUser || !listeCache.length) return;
+  prechargementLance = true;
+  setTimeout(() => {
+    const memoire = lireCalendrier();
+    if (memoire && Date.now() - memoire.at < FRAICHEUR) return;  // déjà frais
+    chargerCalendrier().catch(() => { /* l'onglet réessaiera */ });
+  }, 2500);
 }
 
 $("calendrier-relancer").addEventListener("click", () => chargerCalendrier(true));
@@ -1445,6 +1563,7 @@ function suivreListe(uid) {
     rafraichirCartes();
     majPublication();
     calendrierCharge = false;   // la liste a bougé : les dates seront refaites
+    precharger();
     if (!$("view-succes").hidden) afficherSucces();
     planifierVitrine();   // les compteurs publiés suivent la liste
   }, (err) => {
@@ -2085,7 +2204,6 @@ $("publier").addEventListener("click", async () => {
       toast("Ton profil est publié.");
     }
     majPublication();
-    calendrierCharge = false;   // la liste a bougé : les dates seront refaites
     profilsCharges = false;
     chargerProfils();
   } catch (err) {
