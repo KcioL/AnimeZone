@@ -4004,6 +4004,50 @@ if ("serviceWorker" in navigator) {
   });
 }
 
+/* ══════════════════ Fenêtres superposées ══════════════════
+
+   Sur iOS, une fenêtre en surimpression n'empêche pas la page de défiler
+   derrière : un geste qui dépasse la fin de la liste se répercute sur le
+   contenu du dessous, qui part à sa place. On fige donc la page tant qu'une
+   fenêtre est ouverte.
+
+   Figer veut dire « position: fixed », ce qui ferait remonter la page en
+   haut : on retient la position et on la rend à la fermeture.
+
+   Un observateur surveille l'attribut « hidden » de chaque fenêtre, plutôt
+   que d'ajouter l'appel aux vingt endroits qui les ouvrent ou les ferment —
+   un oubli y serait invisible jusqu'à ce que quelqu'un le signale.
+   ══════════════════════════════════════════════════════════ */
+
+(function figerLeFond() {
+  const fenetres = document.querySelectorAll(
+    "#auth-screen, #import-screen, #serie-screen, #apercu-screen, " +
+    "#supprimer-screen, #saisons-screen");
+  if (!fenetres.length) return;
+
+  let positionGardee = 0;
+
+  const verifier = () => {
+    const ouverte = [...fenetres].some((f) => !f.hidden);
+    const dejaFige = document.body.classList.contains("fenetre-ouverte");
+    if (ouverte === dejaFige) return;
+
+    if (ouverte) {
+      positionGardee = window.scrollY;
+      document.body.style.top = `-${positionGardee}px`;
+      document.body.classList.add("fenetre-ouverte");
+    } else {
+      document.body.classList.remove("fenetre-ouverte");
+      document.body.style.top = "";
+      window.scrollTo(0, positionGardee);
+    }
+  };
+
+  const observateur = new MutationObserver(verifier);
+  fenetres.forEach((f) =>
+    observateur.observe(f, { attributes: true, attributeFilter: ["hidden"] }));
+})();
+
 /* ══════════════════ Utilitaires ══════════════════ */
 
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));

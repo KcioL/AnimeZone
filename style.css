@@ -22,6 +22,15 @@
 }
 
 [hidden] { display: none !important; }
+
+/* Une fenêtre ouverte fige la page derrière : sans cela, un geste qui dépasse
+   la fin de la liste se répercute sur le contenu du dessous, qui se met à
+   défiler à sa place. */
+body.fenetre-ouverte {
+  overflow: hidden;
+  position: fixed;
+  width: 100%;
+}
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 html { background: var(--bg); }
@@ -1284,12 +1293,23 @@ button, input { font: inherit; color: inherit; }
     overflow-y: auto; -webkit-overflow-scrolling: touch;
   }
 
-  #import-resultats { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  /* Toute zone de résultats d'une fenêtre plein écran doit pouvoir défiler
+     en elle-même. Nommée pour la seule fenêtre d'import, cette règle laissait
+     la liste des saisons déborder d'une boîte qui coupe ce qui dépasse :
+     rien ne défilait, et le geste passait à la page du dessous. */
+  #import-resultats, #saisons-resultats {
+    display: flex; flex-direction: column; flex: 1; min-height: 0;
+  }
+
+  /* Le corps d'une fenêtre de formulaire défile aussi, pour la même raison. */
+  .supprimer-corps { flex: 1 1 auto; min-height: 0; }
 
   .import-lignes {
     flex: 1; max-height: none; min-height: 0;
     padding: 2px; border-left: none; border-right: none;
     border-radius: 0; margin: 0 -14px;
+    /* Le défilement s'arrête à la liste au lieu d'entraîner la page. */
+    overscroll-behavior: contain;
   }
 
   .import-ligne {
