@@ -4075,8 +4075,8 @@ const TEXTES_LEGAUX = {
     html: `
       <h3>Éditeur du site</h3>
       <p>
-       Ce site a été créé par KcioL
-       Je ne communique pas d'adresse mail ici afin d'éviter tout démarchage par des bots.
+       Ce site a été créé par KcioL<br>
+       Je ne communique pas d'adresse mail ici afin d'éviter tout démarchage par des bots.<br>
        Vous pouvez me contacter sur instagram : @kciol0_0
       </p>
 
