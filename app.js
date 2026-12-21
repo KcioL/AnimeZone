@@ -4075,9 +4075,7 @@ const TEXTES_LEGAUX = {
     html: `
       <h3>Éditeur du site</h3>
       <p class="legal-trou">
-        À compléter : nom et prénom de l'éditeur, adresse de contact
-        (une adresse e-mail suffit pour un site non professionnel),
-        et le nom du directeur de la publication.
+       Ce site à été créé par KcioL
       </p>
 
       <h3>Hébergement</h3>
