@@ -4074,8 +4074,10 @@ const TEXTES_LEGAUX = {
     titre: "Mentions légales",
     html: `
       <h3>Éditeur du site</h3>
-      <p class="legal-trou">
-       Ce site à été créé par KcioL
+      <p>
+       Ce site a été créé par KcioL
+       Je ne communique pas d'adresse mail ici afin d'éviter tout démarchage par des bots.
+       Vous pouvez me contacter sur instagram : @kciol0_0
       </p>
 
       <h3>Hébergement</h3>
