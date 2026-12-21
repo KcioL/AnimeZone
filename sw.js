@@ -4,7 +4,7 @@
    s'applique immédiatement. Les images et les bibliothèques versionnées
    restent en cache. */
 
-const VERSION = "animezone-v23";
+const VERSION = "animezone-v24";
 
 const COQUE = [
   "./", "./index.html", "./style.css", "./app.js",
@@ -56,9 +56,18 @@ self.addEventListener("fetch", (e) => {
   // doivent rester en direct.
   if (url.origin !== self.location.origin) return;
 
+  /* « no-cache » n'empêche pas la mise en cache : il oblige le navigateur à
+     demander au serveur si sa copie est encore bonne, au lieu de la servir
+     les yeux fermés. Sans cela, l'en-tête que GitHub Pages pose sur ses
+     fichiers (dix minutes) l'autorise à répondre sans rien demander, et une
+     mise en ligne reste invisible pendant ce temps — même si le service
+     worker, lui, passe bien par le réseau. La réponse est un 304 de quelques
+     octets tant que le fichier n'a pas changé. */
+  const FRAIS = { cache: "no-cache" };
+
   if (req.mode === "navigate") {
     e.respondWith(
-      fetch(req).then((rep) => {
+      fetch(req, FRAIS).then((rep) => {
         const copie = rep.clone();
         caches.open(VERSION).then((c) => c.put("./index.html", copie));
         return rep;
@@ -71,7 +80,7 @@ self.addEventListener("fetch", (e) => {
   // se désynchronisent et l'affichage casse après une mise en ligne.
   if (/\.(css|js|json)$/.test(url.pathname)) {
     e.respondWith(
-      fetch(req).then((rep) => {
+      fetch(req, FRAIS).then((rep) => {
         if (rep.ok) { const copie = rep.clone(); caches.open(VERSION).then((c) => c.put(req, copie)); }
         return rep;
       }).catch(() => caches.match(req))
