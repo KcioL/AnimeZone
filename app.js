@@ -363,6 +363,9 @@ function appliquerMode(m) {
   $("pseudo-field").hidden          = !signup;
   $("pseudo").required              = signup;
   $("avatar-field").hidden          = !signup;
+  $("age-field").hidden             = !signup;
+  $("auth-rgpd").hidden             = !signup;
+  if (!signup) $("age-confirme").checked = false;
   hideError();
 }
 
@@ -439,7 +442,9 @@ $("auth-form").addEventListener("submit", async (e) => {
     else await signInWithEmailAndPassword(auth, email, pass);
     $("auth-form").reset();
   } catch (err) {
-    if (err.message === "pseudo-invalide") {
+    if (err.message === "age-non-confirme") {
+      showError("Confirme que tu as 15 ans ou plus pour créer un compte.");
+    } else if (err.message === "pseudo-invalide") {
       showError("Le pseudo doit faire 3 à 20 caractères, sans espace ni accent.");
     } else if (err.message === "pseudo-pris") {
       showError("Ce pseudo est déjà utilisé. Choisis-en un autre.");
@@ -455,6 +460,10 @@ $("auth-form").addEventListener("submit", async (e) => {
 /* Le pseudo est réservé dans une collection dédiée : l'identifiant du document
    étant le pseudo en minuscules, Firestore garantit son unicité. */
 async function creerCompte(email, pass) {
+  // L'âge se déclare avant la création, pas après : le RGPD interdit de
+  // traiter les données d'un mineur de moins de 15 ans sans accord parental.
+  if (!$("age-confirme").checked) throw new Error("age-non-confirme");
+
   const pseudo = $("pseudo").value.trim();
   if (!/^[a-zA-Z0-9_-]{3,20}$/.test(pseudo)) throw new Error("pseudo-invalide");
 
@@ -4022,7 +4031,7 @@ if ("serviceWorker" in navigator) {
 (function figerLeFond() {
   const fenetres = document.querySelectorAll(
     "#auth-screen, #import-screen, #serie-screen, #apercu-screen, " +
-    "#supprimer-screen, #saisons-screen");
+    "#supprimer-screen, #saisons-screen, #legal-screen");
   if (!fenetres.length) return;
 
   let positionGardee = 0;
@@ -4047,6 +4056,228 @@ if ("serviceWorker" in navigator) {
   fenetres.forEach((f) =>
     observateur.observe(f, { attributes: true, attributeFilter: ["hidden"] }));
 })();
+
+/* ══════════════════ Obligations légales ══════════════════
+
+   Trois choses qu'un site qui enregistre des comptes doit à ses visiteurs :
+   leur dire qui édite le site, ce qui est collecté et pourquoi, et leur
+   rendre leurs données sur demande. La suppression du compte existait déjà ;
+   l'export et l'information étaient absents.
+
+   Ces textes décrivent fidèlement ce que fait le code : rien n'y est promis
+   que le site ne tienne. Les mentions d'éditeur et d'hébergeur, elles, sont à
+   compléter — elles dépendent de la personne, pas du programme.
+   ═════════════════════════════════════════════════════════ */
+
+const TEXTES_LEGAUX = {
+  mentions: {
+    titre: "Mentions légales",
+    html: `
+      <h3>Éditeur du site</h3>
+      <p class="legal-trou">
+        À compléter : nom et prénom de l'éditeur, adresse de contact
+        (une adresse e-mail suffit pour un site non professionnel),
+        et le nom du directeur de la publication.
+      </p>
+
+      <h3>Hébergement</h3>
+      <p>
+        Les pages sont hébergées par GitHub Pages — GitHub, Inc.,
+        88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, États-Unis.
+      </p>
+      <p>
+        Les comptes et les listes sont enregistrés par Firebase, service de
+        Google Ireland Limited, Gordon House, Barrow Street, Dublin 4, Irlande.
+      </p>
+
+      <h3>Nature du site</h3>
+      <p>
+        AnimeZone est un projet personnel et gratuit, sans publicité, sans
+        vente et sans activité commerciale. Les fiches de séries, les notes du
+        public et les affiches proviennent d'AniList ; elles restent la
+        propriété de leurs auteurs et ayants droit respectifs.
+      </p>`
+  },
+
+  confidentialite: {
+    titre: "Confidentialité",
+    html: `
+      <h3>Ce qui est enregistré</h3>
+      <p>Sans compte, le site n'enregistre rien qui te concerne.</p>
+      <p>Avec un compte :</p>
+      <ul>
+        <li>ton adresse e-mail et ton mot de passe, pour te reconnaître ;</li>
+        <li>ton pseudo et, si tu en choisis un, ton avatar ;</li>
+        <li>ta liste de séries : titres, progression, statuts, tes notes,
+            et les images que tu ajoutes toi-même.</li>
+      </ul>
+
+      <h3>Pourquoi</h3>
+      <p>
+        Uniquement pour faire fonctionner le site : te reconnaître d'un appareil
+        à l'autre et retrouver ta liste. Aucune donnée n'est vendue, louée ni
+        transmise à des fins publicitaires. Il n'y a ni traceur, ni mesure
+        d'audience, ni enregistrement de session.
+      </p>
+
+      <h3>Qui peut voir quoi</h3>
+      <p>
+        Par défaut, personne d'autre que toi. Tes notes sont privées. Si tu
+        publies ton profil depuis l'onglet Profils, les membres connectés voient
+        alors ton pseudo, ton avatar, tes compteurs, ta liste et tes notes.
+        Le retirer referme l'accès immédiatement.
+      </p>
+
+      <h3>Services tiers</h3>
+      <ul>
+        <li><strong>AniList</strong> fournit les fiches de séries. Chaque
+            recherche lui transmet ton adresse IP, comme toute visite d'un site.
+            Il ne reçoit ni ton compte ni ta liste.</li>
+        <li><strong>Firebase (Google Ireland)</strong> héberge les comptes et les
+            listes, au sein de l'Union européenne pour les données de ce
+            projet.</li>
+        <li>Les polices d'écriture sont servies par ce site, et non par un
+            tiers : aucune requête ne part ailleurs à l'ouverture de la page.</li>
+      </ul>
+
+      <h3>Ce qui reste sur ton appareil</h3>
+      <p>
+        Le site garde en mémoire locale ton choix de tri et le dernier calendrier
+        calculé, pour ne pas tout redemander à chaque ouverture. Ces informations
+        ne quittent pas ton appareil et servent uniquement au fonctionnement du
+        site : elles ne nécessitent pas de bandeau de consentement.
+      </p>
+
+      <h3>Combien de temps</h3>
+      <p>
+        Tant que ton compte existe. Le supprimer efface tout immédiatement et
+        sans conservation : ta liste, tes notes, ton profil public et ton compte
+        lui-même.
+      </p>
+
+      <h3>Tes droits</h3>
+      <p>
+        Tu peux à tout moment consulter et exporter tes données, les corriger
+        depuis le site, ou tout supprimer. Ces deux actions sont dans
+        « Mes données » en bas de page et dans la barre du haut.
+        Tu peux aussi saisir la CNIL si tu estimes que tes droits ne sont pas
+        respectés.
+      </p>
+
+      <h3>Âge minimum</h3>
+      <p>
+        La création d'un compte est réservée aux personnes de 15 ans ou plus.
+        En dessous, la loi française demande l'accord d'un parent.
+      </p>`
+  },
+
+  donnees: {
+    titre: "Mes données",
+    html: `
+      <p class="auth-intro">
+        Tu peux emporter une copie de tout ce que le site enregistre sur toi,
+        dans un fichier lisible par n'importe quel tableur ou éditeur de texte.
+      </p>
+      <div class="legal-actions">
+        <button type="button" id="exporter-donnees" class="btn-primary">Exporter mes données</button>
+        <button type="button" id="legal-supprimer" class="btn-compte-danger">Supprimer mon compte</button>
+      </div>
+      <p class="field-hint" id="export-etat"></p>`
+  }
+};
+
+function ouvrirLegal(nom) {
+  const t = TEXTES_LEGAUX[nom];
+  if (!t) return;
+  $("legal-titre").textContent = t.titre;
+  $("legal-corps").innerHTML = t.html;
+  $("legal-screen").hidden = false;
+
+  if (nom === "donnees") {
+    $("exporter-donnees").addEventListener("click", exporterDonnees);
+    $("legal-supprimer").addEventListener("click", () => {
+      $("legal-screen").hidden = true;
+      ouvrirSuppression();
+    });
+    if (!currentUser) {
+      $("export-etat").textContent = "Connecte-toi pour exporter ou supprimer tes données.";
+      $("exporter-donnees").disabled = true;
+      $("legal-supprimer").disabled = true;
+    }
+  }
+}
+
+const fermerLegal = () => { $("legal-screen").hidden = true; };
+
+document.querySelectorAll("[data-ouvrir-legal]").forEach((b) =>
+  b.addEventListener("click", () => ouvrirLegal(b.dataset.ouvrirLegal)));
+
+$("legal-fermer").addEventListener("click", fermerLegal);
+$("legal-ok").addEventListener("click", fermerLegal);
+$("legal-screen").addEventListener("click", (e) => {
+  if (e.target === $("legal-screen")) fermerLegal();
+});
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("legal-screen").hidden) fermerLegal();
+});
+
+/* Droit d'accès et portabilité : un fichier que la personne peut relire et
+   réutiliser ailleurs, pas une capture d'écran. JSON parce qu'il garde la
+   structure ; il s'ouvre dans n'importe quel éditeur. */
+async function exporterDonnees() {
+  if (!currentUser) return;
+
+  const bouton = $("exporter-donnees");
+  bouton.disabled = true;
+  $("export-etat").textContent = "Préparation du fichier…";
+
+  try {
+    let profil = {};
+    try {
+      const d = await getDoc(doc(db, "users", currentUser.uid));
+      if (d.exists()) profil = d.data();
+    } catch { /* le profil n'est pas indispensable à l'export */ }
+
+    const estPublic = (await getDoc(doc(db, "profilsPublics", currentUser.uid))).exists();
+
+    const donnees = {
+      export_du: new Date().toISOString(),
+      compte: {
+        email: currentUser.email,
+        pseudo: profil.pseudo || null,
+        avatar: profil.avatar || null,
+        cree_le: profil.createdAt ? new Date(profil.createdAt).toISOString() : null,
+        profil_public: estPublic
+      },
+      series: listeCache.map((s) => ({
+        titre: s.title,
+        identifiant_anilist: estLocale(s.id) ? null : s.id,
+        statut: LIBELLE_STATUT[s.statut] || s.statut,
+        episodes_vus: s.vus,
+        episodes_total: s.episodes,
+        ma_note: s.note ? `${s.note}/${s.sur || 10}` : null,
+        ajoutee_le: s.addedAt ? new Date(s.addedAt).toISOString() : null
+      }))
+    };
+
+    const fichier = new Blob([JSON.stringify(donnees, null, 2)],
+      { type: "application/json" });
+    const url = URL.createObjectURL(fichier);
+    const lien = document.createElement("a");
+    lien.href = url;
+    lien.download = `animezone-mes-donnees-${new Date().toISOString().slice(0, 10)}.json`;
+    lien.click();
+    URL.revokeObjectURL(url);
+
+    $("export-etat").textContent =
+      `Fichier créé : ${compte(donnees.series.length, "série")} et ton profil.`;
+  } catch (err) {
+    console.error("Export :", err);
+    $("export-etat").textContent = "L'export a échoué. Réessaie dans un instant.";
+  } finally {
+    bouton.disabled = false;
+  }
+}
 
 /* ══════════════════ Utilitaires ══════════════════ */
 

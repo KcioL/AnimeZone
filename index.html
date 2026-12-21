@@ -15,9 +15,6 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="AnimeZone">
 
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -53,6 +50,24 @@
               <label for="password">Mot de passe</label>
               <input type="password" id="password" autocomplete="current-password" minlength="6" required>
             </div>
+
+            <label class="import-case" id="age-field" hidden>
+              <input type="checkbox" id="age-confirme">
+              <span>
+                J'ai 15 ans ou plus
+                <span class="field-hint">
+                  En dessous de cet âge, la loi française demande l'accord d'un
+                  parent avant de créer un compte.
+                </span>
+              </span>
+            </label>
+
+            <p class="field-hint" id="auth-rgpd" hidden>
+              En créant ton compte, tu acceptes que ton adresse e-mail, ton pseudo
+              et ta liste de séries soient enregistrés pour faire fonctionner le
+              site. Tu peux les exporter ou tout supprimer à tout moment.
+              <button type="button" class="btn-link" data-ouvrir-legal="confidentialite">Confidentialité</button>
+            </p>
 
             <div class="field" id="avatar-field" hidden>
               <label id="avatar-label">Ton avatar</label>
@@ -743,6 +758,24 @@
         <span>Ma liste</span>
       </button>
     </nav>
+
+    <footer class="pied-legal">
+      <button type="button" class="btn-link" data-ouvrir-legal="mentions">Mentions légales</button>
+      <button type="button" class="btn-link" data-ouvrir-legal="confidentialite">Confidentialité</button>
+      <button type="button" class="btn-link" data-ouvrir-legal="donnees">Mes données</button>
+    </footer>
+  </div>
+
+  <!-- ══ Mentions légales et confidentialité ══ -->
+  <div id="legal-screen" class="import-screen" hidden role="dialog" aria-modal="true" aria-labelledby="legal-titre">
+    <div class="import-box legal-box">
+      <button type="button" id="legal-fermer" class="auth-fermer" aria-label="Fermer">×</button>
+      <p class="auth-titre" id="legal-titre"></p>
+      <div id="legal-corps" class="legal-corps"></div>
+      <div class="import-pied">
+        <button type="button" id="legal-ok" class="btn-primary">Fermer</button>
+      </div>
+    </div>
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>

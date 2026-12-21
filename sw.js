@@ -4,11 +4,16 @@
    s'applique immédiatement. Les images et les bibliothèques versionnées
    restent en cache. */
 
-const VERSION = "animezone-v22";
+const VERSION = "animezone-v23";
 
 const COQUE = [
   "./", "./index.html", "./style.css", "./app.js",
-  "./firebase-config.js", "./manifest.json"
+  "./firebase-config.js", "./manifest.json",
+  "./polices/inter-latin-300-normal.woff2",
+  "./polices/inter-latin-400-normal.woff2",
+  "./polices/inter-latin-500-normal.woff2",
+  "./polices/inter-latin-600-normal.woff2",
+  "./polices/bricolage-grotesque-latin-wght-normal.woff2"
 ];
 
 self.addEventListener("install", (e) => {
@@ -33,10 +38,11 @@ self.addEventListener("fetch", (e) => {
 
   const url = new URL(req.url);
 
-  /* SDK Firebase et polices : indispensables au démarrage, et leur URL porte
-     un numéro de version. Sans elles en cache, l'import échoue hors ligne et
-     aucune ligne de app.js ne s'exécute. */
-  const BIBLIOTHEQUES = ["www.gstatic.com", "fonts.googleapis.com", "fonts.gstatic.com"];
+  /* SDK Firebase : indispensable au démarrage, et son URL porte un numéro de
+     version. Sans lui en cache, l'import échoue hors ligne et aucune ligne de
+     app.js ne s'exécute. Les polices ne figurent plus ici : elles sont servies
+     par le site lui-même et suivent la règle des fichiers locaux. */
+  const BIBLIOTHEQUES = ["www.gstatic.com"];
 
   if (BIBLIOTHEQUES.includes(url.hostname)) {
     e.respondWith(caches.match(req).then((c) => c || fetch(req).then((rep) => {
