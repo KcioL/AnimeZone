@@ -3704,8 +3704,15 @@ function majFiche() {
   else $("fiche-cover-vide").textContent = initiales(a.title);
   $("fiche-titre").textContent = a.title;
 
-  const bouts = [FORMATS[a.format] || a.format, a.studio,
-                 a.episodes ? `${a.episodes} épisodes` : null,
+  /* Une série en cours dont AniList ne connaît pas encore le total ne doit
+     pas afficher un blanc à la place : le dire est une information, et elle
+     évite de chercher le chiffre ailleurs. */
+  const enDiffusion = a.statutDiff === "RELEASING";
+  const compteEpisodes = a.episodes
+    ? `${compte(a.episodes, "épisode")}`
+    : (enDiffusion ? "nombre d'épisodes pas encore annoncé" : null);
+
+  const bouts = [FORMATS[a.format] || a.format, a.studio, compteEpisodes,
                  a.locale ? "Ajoutée par toi" : dateDebut(a)];
   $("fiche-sous").textContent = bouts.filter(Boolean).join(" · ");
 
@@ -3713,8 +3720,20 @@ function majFiche() {
     .map((g) => `<span class="etiquette">${escapeHtml(g)}</span>`).join("");
 
   if (a.prochain) {
+    /* « Épisode 9 » seul ne dit pas où en est la saison. Rapproché du total,
+       il situe : neuvième sur douze, c'est bientôt fini ; neuvième sur
+       vingt-quatre, on est au milieu. */
+    const sur = a.episodes ? ` sur ${a.episodes}` : "";
+    // Sans total connu, il n'y a rien à conclure : « null » plutôt que zéro,
+    // sinon l'absence de total se lit comme « dernier épisode ».
+    const restants = a.episodes ? a.episodes - a.prochain.episode : null;
+    const fin = restants === null ? ""
+              : restants === 0    ? " · dernier épisode de la saison"
+              : restants > 0      ? ` · ${compte(restants, "épisode")} après celui-ci`
+              : "";
+
     $("fiche-diffusion").textContent =
-      `Épisode ${a.prochain.episode} ${compteARebours(a.prochain.timeUntilAiring)}`;
+      `Épisode ${a.prochain.episode}${sur} ${compteARebours(a.prochain.timeUntilAiring)}${fin}`;
     $("fiche-diffusion").hidden = false;
   } else if (a.statutDiff === "NOT_YET_RELEASED") {
     $("fiche-diffusion").textContent = `Sortie prévue : ${dateDebut(a)} · ${nombreCourt(a.hype)} personnes l'attendent`;
@@ -4074,10 +4093,10 @@ const TEXTES_LEGAUX = {
     titre: "Mentions légales",
     html: `
       <h3>Éditeur du site</h3>
-      <p>
-       Ce site a été créé par KcioL<br>
-       Je ne communique pas d'adresse mail ici afin d'éviter tout démarchage par des bots.<br>
-       Vous pouvez me contacter sur instagram : @kciol0_0
+      <p class="legal-trou">
+        À compléter : nom et prénom de l'éditeur, adresse de contact
+        (une adresse e-mail suffit pour un site non professionnel),
+        et le nom du directeur de la publication.
       </p>
 
       <h3>Hébergement</h3>
