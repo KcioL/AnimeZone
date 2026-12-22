@@ -211,11 +211,21 @@ const ficheCache = new Map();
 async function parIdentifiant(id) {
   if (ficheCache.has(id)) return ficheCache.get(id);
 
+  /* Le calendrier de diffusion n'est demandé que pour une fiche ouverte, pas
+     dans les grilles : trente séries à la fois le rendraient trop lourd. Il
+     sert à combler le total quand AniList ne l'a pas encore — la
+     documentation ne garantit que les épisodes à venir, donc il donne un
+     minimum, jamais un total certain. */
   const d = await anilist(
-    `query ($id: Int) { Media(id: $id, type: ANIME) { ${CHAMPS} } }`,
+    `query ($id: Int) { Media(id: $id, type: ANIME) {
+       ${CHAMPS}
+       airingSchedule(notYetAired: true, perPage: 50) { nodes { episode } }
+     } }`,
     { id: Number(id) });
 
   const a = normaliser(d.Media);
+  a.dernierProgramme = (d.Media?.airingSchedule?.nodes || [])
+    .reduce((max, n) => Math.max(max, n.episode || 0), 0);
   ficheCache.set(id, a);
   return a;
 }
@@ -3707,10 +3717,23 @@ function majFiche() {
   /* Une série en cours dont AniList ne connaît pas encore le total ne doit
      pas afficher un blanc à la place : le dire est une information, et elle
      évite de chercher le chiffre ailleurs. */
-  const enDiffusion = a.statutDiff === "RELEASING";
+  /* Un prochain épisode suffit à dire que la série est en cours : se fier au
+     seul statut laissait passer les fiches dont AniList n'a pas encore changé
+     l'état, et la mention disparaissait sans raison visible. */
+  const enDiffusion = a.statutDiff === "RELEASING" || !!a.prochain;
+
+  /* Sans total annoncé, on sait tout de même qu'il y aura au moins autant
+     d'épisodes que le dernier programmé. Deux sources pour ce plancher : le
+     calendrier de diffusion, et à défaut le prochain épisode, qui est là dès
+     qu'une date existe. La seconde suffit presque toujours. */
+  const plancher = Math.max(a.dernierProgramme || 0, a.prochain?.episode || 0);
+
   const compteEpisodes = a.episodes
-    ? `${compte(a.episodes, "épisode")}`
-    : (enDiffusion ? "nombre d'épisodes pas encore annoncé" : null);
+    ? compte(a.episodes, "épisode")
+    : !enDiffusion ? null
+    : plancher > 0
+      ? `au moins ${compte(plancher, "épisode")} · total pas encore annoncé`
+      : "nombre total d'épisodes pas encore annoncé";
 
   const bouts = [FORMATS[a.format] || a.format, a.studio, compteEpisodes,
                  a.locale ? "Ajoutée par toi" : dateDebut(a)];
